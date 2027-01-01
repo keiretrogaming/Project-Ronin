@@ -3,7 +3,165 @@
 All notable changes to **Project Ronin** are documented in this file.
 This project adheres to [Semantic Versioning](https://semver.org/).
 
-## [8.0.0] — 2026-11-20 — the Declutter update
+## [8.1.0] — 2027-01-01 — the Hardware update
+
+**Includes everything from 8.0.1.**
+
+### Added
+- **HARDWARE tab** (09, after Maintenance). What's inside your PC and whether it's set up right, in one page.
+  **Read-only:** nothing on it changes your PC, and its buttons only open Windows' own tools.
+  - **Storage:** every drive with its health, how full it is, its PCIe link, temperature and power-on hours,
+    and how much life an NVMe SSD has left (from the drive's own report). A failing drive says so in red.
+  - **Processor, memory, graphics, display:** the parts, the memory slot map, your GPU's real VRAM, its
+    driver, and (on NVIDIA) temperature, VRAM in use and power right now.
+  - **Battery** (laptops and handhelds): how much of its original capacity it still holds, and charge cycles.
+  - **Setup checks**, each explained when you hover it: monitor stuck at 60 Hz, single-channel memory,
+    XMP/EXPO off, graphics card or SSD in a slow slot, Windows on a hard drive, TRIM off, a failing drive,
+    a full C: drive, an old graphics driver, Secure Boot / TPM for anti-cheat, Wi-Fi instead of a cable on a
+    desktop, battery wear. Ronin only gives a verdict when it can read the facts for sure; otherwise it says so.
+  - **Hover a drive** for everything it reported: life left, temperature and the temperature it's rated for,
+    power-on hours, and any errors it couldn't fix.
+  - **Copy Specs** puts a plain-text summary on the clipboard and **Copy Image** a picture of the page, for
+    forums and Discord - no serial numbers, no PC name.
+  - **Battery Report** on the battery card: Windows' own detailed report, saved to your Desktop.
+- **Failing-drive warning at launch.** Every time Ronin opens, it checks whether a drive reports it's failing
+  (Windows' health flag or the drive's SMART prediction). If one does, a red banner tells you to back it up.
+- Bug reports now include the last hardware scan (with the same username / PC name removal).
+
+### Fixed
+- **Undo All Changes only undoes what Ronin recorded.** It also used to undo every ordinary tweak that was simply
+  switched on, including ones set by you or another tool (on one PC: 7 recorded changes, 63 undone, Memory
+  Integrity switched on among them). Now it undoes the recorded ones, names them before you confirm, and tells you
+  how many others it is leaving alone. PCs last tweaked with a version before 7.5 have no record: untick those
+  tweaks on their own tabs.
+- **"Clean 'This PC' Folders" is now "Hide Folders in 'This PC'", and it works both ways.** It always read as on, because
+  it checked for a folder ID that doesn't exist, and undoing it wiped Windows' own settings for five of the folders.
+  Windows 11 has hidden these folders by itself since 22H2, so the switch normally reads on. Turn it off to show Desktop,
+  Documents, Downloads, Music, Pictures and Videos in This PC. If an earlier version already changed them, the switch
+  reads off: turn it on to put them right.
+- **Undoing "Disable Storage Sense" no longer turns Storage Sense on.** It puts back what your PC had. With nothing on
+  record it goes back to Windows' default, which is off.
+- **Undoing "Disable PCIe Power Saving" puts back your PC's own values,** plugged in and on battery. It used to set maximum
+  power saving for both. With nothing on record it uses the defaults of Windows' Balanced plan.
+- **Auto Optimize works on a fresh PC.** The startup scan cleared the page's ready-ticked switches, so there was nothing to
+  apply. **LOAD RECOMMENDED** now ticks the switches Ronin recommends that aren't on yet; you review them, then press Apply.
+- **Turning off UAC, Memory Integrity and System Restore is now optional on Auto Optimize.** The three switches are still
+  there, in their own group, but Ronin never ticks them for you and they no longer count towards your rank.
+- **Switches for hardware you don't have are hidden on Auto Optimize** (AMD Vari-Bright, Intel DPST) and no longer hold your
+  rank down.
+- **Apply only changes the switches you changed.** It used to send every switch on the tab, so a setting you had turned on
+  in Windows after Ronin's scan could be turned off by an unrelated Apply.
+- **Expert Mode off and on again no longer queues undos.** Expert switches that were really on (WSL, Hyper-V, printing)
+  came back unticked, and the next Apply undid them.
+- **An undo that didn't finish now says so.** An undo that failed, was skipped or only got halfway could be reported as
+  done and dropped from Ronin's list. It now shows as "undo not finished", stays under Maintenance > Changes by
+  Ronin, and can be tried again.
+- **DNS: AUTO puts back each network's own DNS servers.** A network that first connected after you changed DNS with Ronin
+  (Wi-Fi after a cable, a dock, a VPN) was never written down, so AUTO switched it to automatic and its own servers were
+  lost. Ronin now writes down every network before it changes it, also one that joins later or is off at that moment.
+- **"Disable Device Encryption" no longer shows ON for a drive that is still encrypted.** Ronin took "protection is off"
+  for "decrypted". A drive can be fully encrypted with protection off (common on new Windows 11 PCs), so the switch read
+  ON and Ronin refused to decrypt. It now reads the drive's real state, and says so when Windows won't tell it. The
+  decryption progress shows again too (it was read from a name Windows doesn't have).
+- **Install Apps no longer touches apps you already have.** Asking winget to install an app that's already
+  installed quietly turns into an *upgrade*, so Ronin ran that app's own installer over your copy (a laptop test:
+  "Installing VLC..." and then nothing). Now an installed app is left exactly as it is and reported as
+  "already installed", as the dialog always promised.
+- **Install Apps shows what winget is doing** (found, downloading, installing, done) and says plainly why an
+  install didn't work: the app is open, another install is running, no internet, not enough space, an outdated
+  winget. A long install says it's still working every 2 minutes instead of going quiet.
+- **Install Apps marks what you already have.** Apps already on your PC show a green INSTALLED tag in the list,
+  read from Windows' own installed-programs list (nothing goes online to check). Hover one to see the version
+  Windows has. You can still tick it; it's just left as it is.
+- **STOP button while apps install.** A banner shows which app is installing, how far through the list Ronin is,
+  how long it's taken and what winget said last. STOP ends it: Ronin stops winget and skips the apps it hasn't
+  started yet. An installer that has already begun is left to finish, since cutting one off halfway could leave
+  that app broken. Before, a stuck install held up everything else, Apply included, for up to 30 minutes.
+- **Debloat Center reports removals correctly.** An app could be removed and still be listed as "could not be
+  removed" (Bing Search and Get Help on a laptop), because a later clean-up step failed - and it was then missing
+  from Maintenance > Changes made by Ronin. Ronin now checks whether the app is really gone, and only that decides.
+- **Apply locks the page the moment you confirm.** After the second click, the tabs stayed usable for up to a
+  second until the work started (a tester saw the button go clickable again). They now grey out on the click, and
+  every job starts right away instead of after up to a second's wait. If something else is still running (an
+  install, Reclaim Space), the console says so: "Queued: starts when Install Apps finishes."
+- Install Apps and the Battery Report / Sleep Study no longer start in hidden windows (they use Ronin's own
+  minimised console), in line with how Ronin itself launches - hidden windows look suspicious to antivirus.
+- **Windows set to another regional format.** On Turkish (and Azerbaijani) Windows, "I" and "i" don't count as the
+  same letter in PowerShell's text matching: Install Apps refused CPU-Z, HWiNFO and Visual C++ as "not a valid package
+  ID", and Save Bug Report could miss your username when a log wrote it in capitals. On German, French and similar
+  formats, numbers came out as "2.140 h" in an English app. Ronin now uses English (US) number and letter rules on its
+  own threads, whatever Windows is set to; your display language is untouched. Ronin's own tests now also run under
+  Turkish and German formats on every build.
+- **Install Visual C++** now says what happened in plain words, like Install Apps ("installed - restart your PC to
+  finish", "another installation is running..."), instead of a bare error code.
+- **Hardware tab hardening** (found by testing with thousands of damaged readings): a drive that reports more free
+  space than its size no longer blanks the whole tab, and if the engine hits an error mid-scan the tab says so
+  instead of "SCANNING..." forever. An installer left running after STOP can no longer block the next install.
+
+### How it stays safe
+- The hardware reads run on the side with a time limit: if Windows hangs on one (a dying disk can do that),
+  Ronin gives up on that read after 45 s and shows the rest. The app never freezes waiting for it.
+- No driver, nothing installed, no internet. NVIDIA readings come from nvidia-smi, which ships with NVIDIA's driver.
+- **Ronin no longer checks the internet by itself.** Install Visual C++ used to ping a public address and fetch a
+  Microsoft test page before it started. It now asks winget directly, as Install Apps always has. When you're offline
+  you now see winget's own result where Ronin used to say "No Internet.". The app itself never connects to the
+  internet: downloads happen only through winget, your browser or Windows' own tools (Repair, optional features), and
+  only when you click. (`Sign-Ronin.ps1`, the developer's signing helper, asks a timestamp server when a release is
+  signed. The app never runs it.)
+- **`run.ps1` is gone.** It was a leftover from the one-line installer dropped in 7.3.0: it downloaded Ronin from
+  GitHub and ran it. The README never told you to use it, and a script that downloads a program and runs it is exactly
+  what virus scanners call a "dropper". Start Ronin with `Launch_Ronin.bat`, as before.
+
+### Known issues (planned for 8.1.1)
+A full review of 8.1 found these. They are listed here so you know before you rely on them.
+- **Undoing a power tweak that was applied with 8.0 or older, after switching power plan.** Older versions did not note
+  which power plan they changed. If you applied a power tweak (System Core, Gaming & GPU or Handheld tab) with 8.0,
+  later switched to another plan (High performance, or Ronin's own "Enable 'Ultimate Performance' Plan") and then undo
+  it, the undo works in the plan in use. The plan that was changed first can keep Ronin's values, and in rare cases a
+  value you set yourself is overwritten or the saved original is forgotten. Tweaks applied with 8.1 remember their plan.
+  Safest: switch back to the plan you were using when you applied the tweak, then undo it.
+- **Memory Integrity, Device Guard and Virtual Machine Platform:** only switching them OFF is blocked while BitLocker
+  protection is on. Switching them back on is not checked. Decrypt first, then toggle, in either direction.
+- **Switches that may not do what their label says on current Windows 11:** "Disable 'Settings Home' Ad", "Disable
+  Tailored Experiences", "Disable Edge Shopping & Sidebar" (part of it), the Click to Do and Paint parts of the AI
+  switches, "Disable Cloud Clipboard" (it turns off the Win+V clipboard history, not cloud sync), "Enable 'End Task'",
+  "Optimize Page File (Smart Size)", "Optimize Touch Keyboard", "Use Reduced Hibernation File", "Optimize Bluetooth
+  Reliability", "Enable Latency Slicer", "Disable Nagle's Algorithm" (part of it), "Fix NVMe Sector Alignment (4K)",
+  "Fix Duplicate USB Drives", "Background Reserve: 0%", "Disable Interrupt Moderation", "Enable NTFS DirectStorage
+  Mode", "Disable Wi-Fi Sense" and "Reset I/O Priority to Kernel Default". Don't count on their effect yet.
+- **Debloat Center pre-selects some apps you may use:** Teams, the new Outlook, To Do, Spotify, Netflix, Disney+, TikTok
+  and Prime Video. Removal applies to every user of the PC and Ronin can't undo it. Read the list before you confirm.
+- **"Fix Sleep Timeout Bug" also applies on battery,** so a laptop or handheld that wakes by itself may not go back to
+  sleep on that timer.
+- **Newer handhelds may not be detected** (ROG Ally X / Xbox Ally, Legion Go S / Go 2, Steam Deck OLED).
+- **Laptops with two graphics chips** get the GPU options of only the first one Windows lists, and the Hardware tab's
+  "slot speed" check can be wrong on some AMD cards.
+- **Install Apps: Spotify may fail,** and the message then wrongly suggests checking your internet connection.
+- **Closing Ronin while a job is running gives no warning** (only a running decryption does).
+- **Bug reports on non-English Windows:** an older PC name, or a "OneDrive - Company" folder name, can stay in the
+  report. Read it before you share it.
+- **`Launch_Ronin.bat` can't ask for administrator rights from a folder with an apostrophe (') in its path.** Right-click
+  it and choose Run as administrator, or move the folder.
+- Windows' optional "Administrator protection" mode is not recognised yet: per-user tweaks may not reach your own
+  account while it is on.
+
+## [8.0.1] — 2026-11-22
+
+A small privacy and clarity update. No tweak changed.
+
+### Fixed
+- **Bug reports no longer include your Windows username or PC name.** *Save Bug Report* used to copy
+  Ronin's logs into the zip exactly as they were, and PowerShell's own session log records the
+  username, the PC name and the `C:\Users\<name>` folder Ronin was launched from. That's not something
+  to post in a public GitHub Issue. The zip now has them replaced with `<user>` / `<pc>` in every file,
+  including names from before a PC was renamed, plus any email address. The logs on your PC stay complete.
+- **"Restore point skipped" now says why.** If you have *Disable System Restore* on, the log says
+  exactly that instead of Windows' "the service cannot be started because it is disabled" message.
+  Other failures still show Windows' own reason, shortened.
+- **The log now says which tweak it skipped** when you revert something that's already at its default
+  (it used to say "Skipping Rollback" without a name).
+
+## [8.0.0] — 2026-11-20 — the Definitive Update
 
 **Includes everything from 7.6.0.** Nothing that worked in 7.6 changed how it behaves; 8.0 adds
 a tab, fixes, and safety nets.

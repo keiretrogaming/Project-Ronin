@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Project Ronin Tweak Database v8.0.0 - Declarative registry/service tweak definitions.
+    Project Ronin Tweak Database v8.1.0 - Declarative registry/service tweak definitions.
 
 .DESCRIPTION
     Hashtable of all available system tweaks. Each entry has Apply, Revert, and Check
@@ -13,7 +13,7 @@
     License: MIT
 #>
 
-# --- PROJECT RONIN: TWEAK DATABASE v8.0.0 (SHOGUN EDITION) ---
+# --- PROJECT RONIN: TWEAK DATABASE v8.1.0 (SHOGUN EDITION) ---
 
 # --- INTEL REGISTRY HELPER ---
 function Get-Intel-Video-Key {
@@ -34,6 +34,11 @@ $RoninDB = @{
     # context menu, blocked shell extensions, taskbar layout, clock seconds...). Without it those tweaks applied
     # but showed no change until the next sign-in, which read as 'didn't work'. The engine restarts Explorer
     # ONCE per batch (or shows the banner when Settings > Explorer restart is 'ask').
+    # Undo flags: Parts=$true = the undo changes several settings, so "off" can mean half off and it is undone anyway
+    # (Spec tweaks don't need it: each value is looked at). OffIsDone=$true = once it reads off there is nothing left to
+    # undo. UndoManual=$true = only the user can finish the undo; RevertNote says how. Writes=@( @{P;N;V} ... ) = values the
+    # Apply sets through another program (fsutil), so the undo can tell them from a later choice.
+    # PowerSet=@( @{I=record; S=subgroup; G=setting; V=value} ... ) = what a power tweak's Apply writes, plugged in and on battery (S and G as GUIDs).
     # 8.0: VisualFXSetting only records which Performance Options radio button is selected - writing it alone
     # changed no effect at all, so this tweak (pre-ticked in Auto Optimize) did nothing. The effects live in
     # these values; the set matches WinUtil's widely used "performance visuals" (UserPreferencesMask =
@@ -57,14 +62,14 @@ $RoninDB = @{
         Revert={ Set-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" "EnableTransparency" 1 }
         Check={ Test-Reg-Read "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" "EnableTransparency" 0 }
     }
-    "Sys_DarkTheme" = @{ UserState=$true;
+    "Sys_DarkTheme" = @{ Parts=$true; UserState=$true;
         Apply={ Set-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" "AppsUseLightTheme" 0; Set-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" "SystemUsesLightTheme" 0 }
         Revert={ Set-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" "AppsUseLightTheme" 1; Set-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" "SystemUsesLightTheme" 1 }
         Check={ $a = Test-Reg-Read "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" "AppsUseLightTheme" 0; $b = Test-Reg-Read "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize" "SystemUsesLightTheme" 0; return ($a -and $b) }
     }
     "Sys_ContextMenu" = @{ Explorer=$true; Apply={ Set-Reg "HKCU:\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32" "(default)" "" "String" }; Revert={ Remove-Item "HKCU:\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}" -Recurse -ErrorAction SilentlyContinue }; Check={ Test-Path "HKCU:\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}\InprocServer32" } }
     
-    "Sys_ContextMenuClean" = @{ Explorer=$true;
+    "Sys_ContextMenuClean" = @{ Parts=$true; Explorer=$true;
         Apply={ 
             Remove-Reg "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked" "{e2bf9676-5f8f-435c-97eb-11607a5bedf7}" 
             Set-Reg "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Shell Extensions\Blocked" "{e2bf9676-5f8f-435c-97eb-11607a5bedf7}" "" "String" # Share
@@ -90,7 +95,7 @@ $RoninDB = @{
 
     "Sys_FastBoot" = @{ UserState=$true; Apply={ Set-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power" "HiberbootEnabled" 0 }; Revert={ Set-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power" "HiberbootEnabled" 1 }; Check={ Test-Reg-Read "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Power" "HiberbootEnabled" 0 } }
     
-    "Sys_SysRestore" = @{ UserState=$true; 
+    "Sys_SysRestore" = @{ Parts=$true; UserState=$true; 
         SlowCheck=$true; 
         Apply={ 
             Disable-ComputerRestore -Drive "$env:SystemDrive\" -ErrorAction SilentlyContinue
@@ -100,7 +105,14 @@ $RoninDB = @{
             Remove-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\SystemRestore" "DisableSR"
             Remove-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\SystemRestore" "DisableConfig"
             Set-Reg "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore" "DisableSR" 0
-            Enable-ComputerRestore -Drive "$env:SystemDrive\" -ErrorAction SilentlyContinue
+            if (Test-Reg-Read "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore" "DisableSR" 0) {
+                $refused = $null; $on = $null
+                try { Enable-ComputerRestore -Drive "$env:SystemDrive\" -ErrorAction Stop } catch { $refused = $_.Exception.Message }
+                # Windows' own list of protected drives ("...:(C%3A)"). Only if it can't be read, the command's answer has to do.
+                $k = Get-Item "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SPP\Clients" -ErrorAction SilentlyContinue
+                if ($k) { $on = "$($k.GetValue('{09F7EDC5-294E-4180-AF6A-FB0E6A0E9513}'))" -like "*($($env:SystemDrive[0])%3A)*" }
+                if ($on -eq $false -or ($null -eq $on -and $refused)) { Log "  - System Protection could not be turned back on for $env:SystemDrive $refused"; $Global:RoninFails++ }
+            }
         }
         Check={ 
             return (Test-Reg-Read "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\SystemRestore" "DisableSR" 1)
@@ -111,7 +123,7 @@ $RoninDB = @{
     "Sys_TaskbarCombine" = @{ Explorer=$true; UserState=$true; Apply={ Set-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "TaskbarGlomLevel" 2 }; Revert={ Set-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "TaskbarGlomLevel" 0 }; Check={ Test-Reg-Read "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "TaskbarGlomLevel" 2 } }
     "Sys_EndTask" = @{ Explorer=$true; UserState=$true; Apply={ Set-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "TaskbarEndTask" 1 }; Revert={ Set-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "TaskbarEndTask" 0 }; Check={ Test-Reg-Read "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "TaskbarEndTask" 1 } }
     
-    "Sys_TaskbarClean" = @{ Explorer=$true;
+    "Sys_TaskbarClean" = @{ Parts=$true; Explorer=$true;
         Apply={ 
             Set-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "TaskbarMn" 0 
             Set-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "ShowTaskViewButton" 0 
@@ -136,7 +148,7 @@ $RoninDB = @{
     
     "Sys_UAC" = @{ UserState=$true; Apply={ Set-Reg "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" "ConsentPromptBehaviorAdmin" 0 }; Revert={ Set-Reg "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" "ConsentPromptBehaviorAdmin" 5 }; Check={ Test-Reg-Read "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" "ConsentPromptBehaviorAdmin" 0 } }
     
-    "Sys_DeviceInstall" = @{ 
+    "Sys_DeviceInstall" = @{ Parts=$true; 
         Warning="Disabling this may prevent BIOS/Firmware updates on Handhelds."
         Apply={ 
             Set-Reg "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\DriverSearching" "SearchOrderConfig" 0
@@ -159,7 +171,7 @@ $RoninDB = @{
         } 
     }
     
-    "Sys_Recall" = @{ 
+    "Sys_Recall" = @{ Parts=$true; 
         Apply={ 
             # Disable Recall via three reinforcing policy keys (24H2 + 25H2 coverage)
             Set-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI" "DisableAIDataAnalysis" 1
@@ -204,14 +216,15 @@ $RoninDB = @{
 
     "Sys_RemoteAssist" = @{ Apply={ Set-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\Remote Assistance" "fAllowToGetHelp" 0 }; Revert={ Set-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\Remote Assistance" "fAllowToGetHelp" 1 }; Check={ Test-Reg-Read "HKLM:\SYSTEM\CurrentControlSet\Control\Remote Assistance" "fAllowToGetHelp" 0 } }
     
-    "Sys_AutoBright" = @{
+    "Sys_AutoBright" = @{ PowerSet=@( @{I="Sys_AutoBright"; S="7516b95f-f776-4464-8c53-06167f40cc99"; G="FBD9AA66-9553-4097-BA44-ED6E9D65EAB8"; V=0} ); Parts=$true;
         SlowCheck=$true
         Apply={ # Record this machine's original value BEFORE changing it (restored exactly on Revert).
             Save-PowerOriginal "Sys_AutoBright" 7516b95f-f776-4464-8c53-06167f40cc99 FBD9AA66-9553-4097-BA44-ED6E9D65EAB8;
             
             powercfg /setacvalueindex scheme_current 7516b95f-f776-4464-8c53-06167f40cc99 FBD9AA66-9553-4097-BA44-ED6E9D65EAB8 0
             powercfg /setdcvalueindex scheme_current 7516b95f-f776-4464-8c53-06167f40cc99 FBD9AA66-9553-4097-BA44-ED6E9D65EAB8 0
-            powercfg /setactive scheme_current 
+            powercfg /setactive scheme_current
+            Save-PowerOriginal "Sys_AutoBright" 7516b95f-f776-4464-8c53-06167f40cc99 FBD9AA66-9553-4097-BA44-ED6E9D65EAB8 -Wrote 
         }
         Revert={ Restore-PowerOriginal "Sys_AutoBright" 7516b95f-f776-4464-8c53-06167f40cc99 FBD9AA66-9553-4097-BA44-ED6E9D65EAB8 1 1 'Both' }
         # 8.0: Get-PowerIndex reads the hex tokens, not the English "Current AC Power Setting Index"
@@ -232,7 +245,7 @@ $RoninDB = @{
         Revert={ if (-not (Restore-RegOriginal "Sys_Shortcuts.Link" "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer" "link")) { Remove-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer" "link" } }
         Check={ $v = Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer" -Name "link" -ErrorAction SilentlyContinue; return [bool]($v -and $v.link -and (@($v.link) -join ',') -eq '0,0,0,0') } }
     
-    "Sys_DetailedBSOD" = @{ 
+    "Sys_DetailedBSOD" = @{ Parts=$true; 
         Apply={ Set-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl" "DisplayParameters" 1; Set-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl" "DisableEmoticon" 1 }; 
         Revert={ Set-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl" "DisplayParameters" 0; Set-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\CrashControl" "DisableEmoticon" 0 }; 
         Check={ 
@@ -242,7 +255,7 @@ $RoninDB = @{
         } 
     }
 
-    "Sys_CpuOpt" = @{ 
+    "Sys_CpuOpt" = @{ PowerSet=@( @{I="Sys_CpuOpt.Min"; S="54533251-82be-4824-96c1-47b60b740d00"; G="893dee8e-2bef-41e0-89c6-b55d0929964c"; V=0}, @{I="Sys_CpuOpt.Max"; S="54533251-82be-4824-96c1-47b60b740d00"; G="bc5038f7-23e0-4960-96da-33abaf5935ec"; V=100} ); Parts=$true; 
         SlowCheck=$true
         Apply={ # Record this machine's original value BEFORE changing it (restored exactly on Revert).
             Save-PowerOriginal "Sys_CpuOpt.Min" sub_processor 893dee8e-2bef-41e0-89c6-b55d0929964c; Save-PowerOriginal "Sys_CpuOpt.Max" sub_processor bc5038f7-23e0-4960-96da-33abaf5935ec;
@@ -252,7 +265,9 @@ $RoninDB = @{
             powercfg /setdcvalueindex scheme_current sub_processor 893dee8e-2bef-41e0-89c6-b55d0929964c 0
             powercfg /setacvalueindex scheme_current sub_processor bc5038f7-23e0-4960-96da-33abaf5935ec 100
             powercfg /setdcvalueindex scheme_current sub_processor bc5038f7-23e0-4960-96da-33abaf5935ec 100
-            powercfg /setactive scheme_current 
+            powercfg /setactive scheme_current
+            Save-PowerOriginal "Sys_CpuOpt.Min" sub_processor 893dee8e-2bef-41e0-89c6-b55d0929964c -Wrote
+            Save-PowerOriginal "Sys_CpuOpt.Max" sub_processor bc5038f7-23e0-4960-96da-33abaf5935ec -Wrote 
         }
         Revert={ Restore-PowerOriginal "Sys_CpuOpt.Min" sub_processor 893dee8e-2bef-41e0-89c6-b55d0929964c 5 5 'Both'; Restore-PowerOriginal "Sys_CpuOpt.Max" sub_processor bc5038f7-23e0-4960-96da-33abaf5935ec 100 100 'Both' }
         Check={
@@ -268,7 +283,7 @@ $RoninDB = @{
         Check={ Test-Reg-Read "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile" "SystemResponsiveness" 0 }
     }
 
-    "Sys_StartAds" = @{ Explorer=$true; 
+    "Sys_StartAds" = @{ Parts=$true; Explorer=$true; 
         Apply={ 
             Set-Reg "HKLM:\SOFTWARE\Microsoft\PolicyManager\current\device\Start" "HideRecommendedSection" 1
             Set-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "ShowSyncProviderNotifications" 0
@@ -319,26 +334,25 @@ $RoninDB = @{
         Check={ Test-Reg-Read "HKCU:\Software\Classes\CLSID\{f874310e-b6b7-47dc-bc84-b9e6b38f5903}" "System.IsPinnedToNameSpaceTree" 0 } 
     }
     
-    "Sys_CleanThisPC" = @{ Explorer=$true;
+    # Windows 11 (22H2 and later) hides these folders itself: HiddenByDefault=1 on each key. ON = hidden, the Windows
+    # default. OFF with nothing on record shows them (D=0). Until 8.1 this deleted the keys, checked a folder ID that
+    # doesn't exist ({0db7e03f-...-ff4163b913e4}, so it always read ON), and its undo blanked the keys. Apply also
+    # removes the stray key that undo created.
+    "Sys_CleanThisPC" = @{ Explorer=$true; UserState=$true;
+        Spec=@(
+            @{ P="HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{B4BFCC3A-DB2C-424C-B029-7FE99A87C641}"; N="HiddenByDefault"; V=1; D=0 }   # Desktop
+            @{ P="HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{d3162b92-9365-467a-956b-92703aca08af}"; N="HiddenByDefault"; V=1; D=0 }   # Documents
+            @{ P="HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{088e3905-0323-4b02-9826-5d99428e115f}"; N="HiddenByDefault"; V=1; D=0 }   # Downloads
+            @{ P="HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{3dfdf296-dbec-4fb4-81d1-6a3438bcf4de}"; N="HiddenByDefault"; V=1; D=0 }   # Music
+            @{ P="HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{24ad3ad4-a569-4530-98e1-ab02f9417aa8}"; N="HiddenByDefault"; V=1; D=0 }   # Pictures
+            @{ P="HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{f86fa3ab-70d2-4fc7-9c99-fcbf05467f3a}"; N="HiddenByDefault"; V=1; D=0 }   # Videos
+        )
         Apply={
-            $k = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace"
-            Remove-Item "$k\{0db7e03f-fc29-4dc6-9020-ff4163b913e4}" -ErrorAction SilentlyContinue 
-            Remove-Item "$k\{d3162b92-9365-467a-956b-92703aca08af}" -ErrorAction SilentlyContinue 
-            Remove-Item "$k\{088e3905-0323-4b02-9826-5d99428e115f}" -ErrorAction SilentlyContinue 
-            Remove-Item "$k\{3dfdf296-dbec-4fb4-81d1-6a3438bcf4de}" -ErrorAction SilentlyContinue 
-            Remove-Item "$k\{24ad3ad4-a569-4530-98e1-ab02f9417aa8}" -ErrorAction SilentlyContinue 
-            Remove-Item "$k\{f86fa3ab-70d2-4fc7-9c99-fcbf05467f3a}" -ErrorAction SilentlyContinue 
+            Invoke-SpecApply 'Sys_CleanThisPC'
+            Remove-Item "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{0db7e03f-fc29-4dc6-9020-ff4163b913e4}" -ErrorAction SilentlyContinue
         }
-        Revert={ 
-            $k = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace"
-            New-Item "$k\{0db7e03f-fc29-4dc6-9020-ff4163b913e4}" -Force -ErrorAction SilentlyContinue | Out-Null
-            New-Item "$k\{d3162b92-9365-467a-956b-92703aca08af}" -Force -ErrorAction SilentlyContinue | Out-Null
-            New-Item "$k\{088e3905-0323-4b02-9826-5d99428e115f}" -Force -ErrorAction SilentlyContinue | Out-Null
-            New-Item "$k\{3dfdf296-dbec-4fb4-81d1-6a3438bcf4de}" -Force -ErrorAction SilentlyContinue | Out-Null
-            New-Item "$k\{24ad3ad4-a569-4530-98e1-ab02f9417aa8}" -Force -ErrorAction SilentlyContinue | Out-Null
-            New-Item "$k\{f86fa3ab-70d2-4fc7-9c99-fcbf05467f3a}" -Force -ErrorAction SilentlyContinue | Out-Null
-        }
-        Check={ !(Test-Path "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\MyComputer\NameSpace\{0db7e03f-fc29-4dc6-9020-ff4163b913e4}") }
+        Revert={ Invoke-SpecRevert 'Sys_CleanThisPC' }
+        Check={ Test-Spec 'Sys_CleanThisPC' }
     }
     
     # NOTE: a registry DEFAULT value cannot be deleted with Remove-ItemProperty - the call
@@ -371,7 +385,7 @@ $RoninDB = @{
         Check={ Test-Reg-Read "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "EnableSnapAssistFlyout" 0 }
     }
 
-    "Sys_SleepTimeout" = @{ 
+    "Sys_SleepTimeout" = @{ PowerSet=@( @{I="Sys_SleepTimeout"; S="238c9fa8-0aad-41ed-83f4-97be242c8f20"; G="7bc4a2f9-d8fc-4469-b07b-33eb785aaca0"; V=0} ); Parts=$true; 
         Apply={ # Record this machine's original value BEFORE changing it (restored exactly on Revert).
             Save-PowerOriginal "Sys_SleepTimeout" 238c9fa8-0aad-41ed-83f4-97be242c8f20 7bc4a2f9-d8fc-4469-b07b-33eb785aaca0;
             
@@ -379,7 +393,8 @@ $RoninDB = @{
             Set-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerSettings\$guid\$sub" "Attributes" 2
             powercfg /setacvalueindex scheme_current $guid $sub 0
             powercfg /setdcvalueindex scheme_current $guid $sub 0
-            powercfg /setactive scheme_current 
+            powercfg /setactive scheme_current
+            Save-PowerOriginal "Sys_SleepTimeout" 238c9fa8-0aad-41ed-83f4-97be242c8f20 7bc4a2f9-d8fc-4469-b07b-33eb785aaca0 -Wrote 
         }
         Revert={ Restore-PowerOriginal "Sys_SleepTimeout" 238c9fa8-0aad-41ed-83f4-97be242c8f20 7bc4a2f9-d8fc-4469-b07b-33eb785aaca0 120 120 'Both' }
         Check={ $v = Get-PowerIndex 238c9fa8-0aad-41ed-83f4-97be242c8f20 7bc4a2f9-d8fc-4469-b07b-33eb785aaca0; return ($null -ne $v -and $v.AC -eq 0 -and $v.DC -eq 0) }
@@ -431,7 +446,7 @@ $RoninDB = @{
         Check={ "$(Get-DxUserSetting 'VRROptimizeEnable')" -eq "1" }
     }
 
-    "Game_GpuPriority" = @{
+    "Game_GpuPriority" = @{ Parts=$true;
         Apply={
             $p = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games"
             Save-RegOriginal "Game_GpuPriority.Gpu" $p "GPU Priority"
@@ -475,7 +490,7 @@ $RoninDB = @{
 
     "Game_DVR" = @{ Apply={ Set-Reg "HKCU:\System\GameConfigStore" "GameDVR_Enabled" 0 }; Revert={ Set-Reg "HKCU:\System\GameConfigStore" "GameDVR_Enabled" 1 }; Check={ Test-Reg-Read "HKCU:\System\GameConfigStore" "GameDVR_Enabled" 0 } }
     
-    "Game_DVRService" = @{
+    "Game_DVRService" = @{ Parts=$true;
         Apply={ Set-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR" "AllowGameDVR" 0; Set-Reg "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppCapture" "AppCaptureEnabled" 0 }
         Revert={ Remove-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\GameDVR" "AllowGameDVR"; Set-Reg "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppCapture" "AppCaptureEnabled" 1 }
         Check={ 
@@ -487,7 +502,7 @@ $RoninDB = @{
 
     "Game_PowerThrot" = @{ Apply={ Set-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling" "PowerThrottlingOff" 1 }; Revert={ Set-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling" "PowerThrottlingOff" 0 }; Check={ Test-Reg-Read "HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerThrottling" "PowerThrottlingOff" 1 } }
     "Game_NetThrot" = @{ Apply={ Set-Reg "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile" "NetworkThrottlingIndex" 4294967295 }; Revert={ Set-Reg "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile" "NetworkThrottlingIndex" 10 }; Check={ Test-Reg-Read "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile" "NetworkThrottlingIndex" 4294967295 } }
-    "Game_Nagle" = @{
+    "Game_Nagle" = @{ Parts=$true;
         # Nagle settings only take effect on the per-interface subkeys (Interfaces\{GUID}),
         # not the parent Interfaces key - the old single-key write was a silent no-op.
         Apply={
@@ -512,7 +527,7 @@ $RoninDB = @{
         }
     }
     
-    "Game_MouseAccel" = @{ UserState=$true; 
+    "Game_MouseAccel" = @{ Parts=$true; UserState=$true; 
         Apply={ 
             Set-Reg "HKCU:\Control Panel\Mouse" "MouseSpeed" "0" "String"
             Set-Reg "HKCU:\Control Panel\Mouse" "MouseThreshold1" "0" "String"
@@ -532,7 +547,7 @@ $RoninDB = @{
     }
     "Game_Sticky" = @{ UserState=$true; Apply={ Set-Reg "HKCU:\Control Panel\Accessibility\StickyKeys" "Flags" "506" "String" }; Revert={ Set-Reg "HKCU:\Control Panel\Accessibility\StickyKeys" "Flags" "510" "String" }; Check={ Test-Reg-Read "HKCU:\Control Panel\Accessibility\StickyKeys" "Flags" "506" } }
     
-    "Game_Latency" = @{ 
+    "Game_Latency" = @{ Parts=$true; 
         Apply={ Set-Reg "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces" "TCPNoDelay" 1; Set-Reg "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces" "TcpAckFrequency" 1 }; 
         Revert={ Remove-Reg "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces" "TCPNoDelay"; Remove-Reg "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces" "TcpAckFrequency" }; 
         Check={ 
@@ -542,7 +557,7 @@ $RoninDB = @{
         } 
     }
 
-    "Game_InterruptModeration" = @{
+    "Game_InterruptModeration" = @{ Parts=$true;
         SlowCheck=$true
         Apply={ 
             $p = Get-GpuRegistryPath "NVIDIA|AMD"
@@ -614,7 +629,7 @@ $RoninDB = @{
     # Get-Tasks (Resolve-TwinTasks) now moves the pair together; both need a restart.
     "Game_MPO" = @{ Reboot=$true; Twin="Game_NvidiaFlipMode"; Apply={ Set-Reg "HKLM:\SOFTWARE\Microsoft\Windows\Dwm" "OverlayTestMode" 5 }; Revert={ Remove-Reg "HKLM:\SOFTWARE\Microsoft\Windows\Dwm" "OverlayTestMode" }; Check={ Test-Reg-Read "HKLM:\SOFTWARE\Microsoft\Windows\Dwm" "OverlayTestMode" 5 } }
     "Game_NvidiaFlipMode" = @{ Reboot=$true; Twin="Game_MPO"; Apply={ Set-Reg "HKLM:\SOFTWARE\Microsoft\Windows\Dwm" "OverlayTestMode" 5 }; Revert={ Remove-Reg "HKLM:\SOFTWARE\Microsoft\Windows\Dwm" "OverlayTestMode" }; Check={ Test-Reg-Read "HKLM:\SOFTWARE\Microsoft\Windows\Dwm" "OverlayTestMode" 5 } }
-    "Game_PCIe" = @{ SlowCheck=$true; Apply={ Set-PCIe-Mode $true }; Revert={ Set-PCIe-Mode $false }; Check={ (Get-PCIe-State) -eq 0 } }
+    "Game_PCIe" = @{ PowerSet=@( @{I="Game_PCIe"; S="501a4d13-42af-4429-9fd1-a8218c268e20"; G="ee12f906-d277-404b-b6da-e5fa1a576df5"; V=0} ); Parts=$true; SlowCheck=$true; Apply={ Set-PCIe-Mode $true }; Revert={ Set-PCIe-Mode $false }; Check={ (Get-PCIe-State) -eq 0 } }
     
     "Game_VariBright" = @{ 
         SlowCheck=$true
@@ -635,15 +650,15 @@ $RoninDB = @{
         Check={ $p = Get-Intel-Video-Key; if ($p) { $cur = (Get-ItemProperty $p -Name "FeatureTestControl" -ErrorAction SilentlyContinue).FeatureTestControl; return (($cur -band 0x10) -eq 0x10) } return $false } 
     }
 
-    "Game_IntelVram" = @{
+    "Game_IntelVram" = @{ Parts=$true;
         Reboot=$true; SlowCheck=$true
         Apply={
-            $p = Get-Intel-Video-Key; if ($p) { $cur = (Get-ItemProperty -LiteralPath $p -Name "FeatureTestControl" -ErrorAction SilentlyContinue).FeatureTestControl; if ($null -eq $cur) { $cur = 0 }; Set-ItemProperty -LiteralPath $p -Name "FeatureTestControl" -Value ($cur -bor 0x200) -Type DWord -Force }
-            $gmm = "HKLM:\SOFTWARE\Intel\GMM"; if (!(Test-Path $gmm)) { New-Item -Path $gmm -Force | Out-Null }; Set-ItemProperty $gmm -Name "DedicatedSegmentSize" -Value 4096 -Type DWord
+            $p = Get-Intel-Video-Key; if ($p) { $cur = (Get-ItemProperty -LiteralPath $p -Name "FeatureTestControl" -ErrorAction SilentlyContinue).FeatureTestControl; if ($null -eq $cur) { $cur = 0 }; Set-Reg $p "FeatureTestControl" ($cur -bor 0x200) }
+            Set-Reg "HKLM:\SOFTWARE\Intel\GMM" "DedicatedSegmentSize" 4096
         }
         Revert={
-            $p = Get-Intel-Video-Key; if ($p) { $cur = (Get-ItemProperty -LiteralPath $p -Name "FeatureTestControl" -ErrorAction SilentlyContinue).FeatureTestControl; if ($null -eq $cur) { return }; Set-ItemProperty -LiteralPath $p -Name "FeatureTestControl" -Value ($cur -band (-bnot 0x200)) -Type DWord -Force }
-            Remove-ItemProperty "HKLM:\SOFTWARE\Intel\GMM" -Name "DedicatedSegmentSize" -ErrorAction SilentlyContinue
+            $p = Get-Intel-Video-Key; if ($p) { $cur = (Get-ItemProperty -LiteralPath $p -Name "FeatureTestControl" -ErrorAction SilentlyContinue).FeatureTestControl; if ($null -ne $cur) { Set-Reg $p "FeatureTestControl" ($cur -band (-bnot 0x200)) } }
+            Remove-Reg "HKLM:\SOFTWARE\Intel\GMM" "DedicatedSegmentSize"
         }
         Check={
             $p = Get-Intel-Video-Key; if ($p) { $cur = (Get-ItemProperty $p -Name "FeatureTestControl" -ErrorAction SilentlyContinue).FeatureTestControl; return (($cur -band 0x200) -eq 0x200) }
@@ -655,7 +670,7 @@ $RoninDB = @{
 
     # --- PRIVACY ---
     # 8.0 EditionNote: shown in the tooltip on editions other than Enterprise/Education.
-    "Priv_Tele" = @{ EditionNote="Windows Home and Pro treat telemetry level 0 as level 1 (Required diagnostic data) - Microsoft only honours 0 on Enterprise and Education. Ronin still sets 0, so you get the lowest level your edition allows.";
+    "Priv_Tele" = @{ Parts=$true; EditionNote="Windows Home and Pro treat telemetry level 0 as level 1 (Required diagnostic data) - Microsoft only honours 0 on Enterprise and Education. Ronin still sets 0, so you get the lowest level your edition allows.";
         
         Apply={ 
             Set-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection" "AllowTelemetry" 0
@@ -677,7 +692,7 @@ $RoninDB = @{
         Check={ Test-Reg-Read "HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization" "DODownloadMode" 0 }
     }
 
-    "Priv_Loc" = @{ 
+    "Priv_Loc" = @{ Parts=$true; 
         Apply={ 
             Set-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\LocationAndSensors" "DisableLocation" 1
             Stop-Service lfsvc -Force -ErrorAction SilentlyContinue
@@ -687,19 +702,19 @@ $RoninDB = @{
         # started it. Windows default is NO policy value and lfsvc Manual (trigger-start).
         Revert={
             Remove-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\LocationAndSensors" "DisableLocation"
-            Set-Service lfsvc -StartupType Manual
+            Restore-ServiceStart "lfsvc" "Manual"
         }
         Check={ 
             $c1 = Test-Reg-Read "HKLM:\SOFTWARE\Policies\Microsoft\Windows\LocationAndSensors" "DisableLocation" 1 
             $s = Get-Service lfsvc -ErrorAction SilentlyContinue
-            if (!$s) { return $true }
+            if (!$s) { return $c1 }
             return ($c1 -and $s.StartType -eq "Disabled")
         } 
     }
     
     "Priv_Wifi" = @{ Apply={ Set-Reg "HKLM:\SOFTWARE\Microsoft\WcmSvc\wifinetworkmanager\config" "AutoConnectAllowedOEM" 0 }; Revert={ Set-Reg "HKLM:\SOFTWARE\Microsoft\WcmSvc\wifinetworkmanager\config" "AutoConnectAllowedOEM" 1 }; Check={ Test-Reg-Read "HKLM:\SOFTWARE\Microsoft\WcmSvc\wifinetworkmanager\config" "AutoConnectAllowedOEM" 0 } }
     
-    "Priv_Bing" = @{ 
+    "Priv_Bing" = @{ Parts=$true; 
         Apply={ Set-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Search" "BingSearchEnabled" 0; Set-Reg "HKCU:\Software\Policies\Microsoft\Windows\Explorer" "DisableSearchBoxSuggestions" 1 }
         Revert={ Set-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Search" "BingSearchEnabled" 1; Remove-Reg "HKCU:\Software\Policies\Microsoft\Windows\Explorer" "DisableSearchBoxSuggestions" }
         Check={ 
@@ -717,7 +732,7 @@ $RoninDB = @{
     # policy only. TaskbarDa is still set where Windows allows it (UCPD absent or disabled), recorded,
     # and put back on revert. Ronin never disables UCPD (a Windows protection). Explorer restarts once
     # so the button goes straight away.
-    "Priv_Widgets" = @{ Explorer=$true
+    "Priv_Widgets" = @{ Parts=$true; Explorer=$true
         Apply={
             Set-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Dsh" "AllowNewsAndInterests" 0
             $adv = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced"
@@ -734,7 +749,7 @@ $RoninDB = @{
         Check={ Test-Reg-Read "HKLM:\SOFTWARE\Policies\Microsoft\Dsh" "AllowNewsAndInterests" 0 }
     }
     
-    "Priv_Copilot" = @{ Explorer=$true; 
+    "Priv_Copilot" = @{ Parts=$true; Explorer=$true; 
         Apply={ 
             Set-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced" "ShowCopilotButton" 0
             Set-Reg "HKCU:\Software\Policies\Microsoft\Windows\WindowsCopilot" "TurnOffWindowsCopilot" 1
@@ -760,7 +775,11 @@ $RoninDB = @{
         } 
     }
     
-    "Priv_StorageSense" = @{ Apply={ Set-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy" "01" 0 }; Revert={ Set-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy" "01" 1 }; Check={ Test-Reg-Read "HKCU:\Software\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy" "01" 0 } }
+    # Windows ships with Storage Sense off, and turning it off in Settings writes this same 0 (so UserState). With nothing
+    # on record, undo removes the value (Windows' default); until 8.1 it wrote 1, which switched Storage Sense ON.
+    "Priv_StorageSense" = @{ UserState=$true;
+        Spec=@( @{ P="HKCU:\Software\Microsoft\Windows\CurrentVersion\StorageSense\Parameters\StoragePolicy"; N="01"; V=0 } )
+        Apply={ Invoke-SpecApply 'Priv_StorageSense' }; Revert={ Invoke-SpecRevert 'Priv_StorageSense' }; Check={ Test-Spec 'Priv_StorageSense' } }
 
     "Priv_OneDrive" = @{
         Apply={ Set-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\OneDrive" "DisableFileSyncNGSC" 1 }
@@ -772,7 +791,7 @@ $RoninDB = @{
     "Priv_WER" = @{ Apply={ Set-Reg "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting" "Disabled" 1 }; Revert={ Set-Reg "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting" "Disabled" 0 }; Check={ Test-Reg-Read "HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting" "Disabled" 1 } }
     "Priv_SharedExp" = @{ Apply={ Set-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\System" "EnableCdp" 0 }; Revert={ Remove-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\System" "EnableCdp" }; Check={ Test-Reg-Read "HKLM:\SOFTWARE\Policies\Microsoft\Windows\System" "EnableCdp" 0 } }
     
-    "Priv_EdgeHardening" = @{
+    "Priv_EdgeHardening" = @{ Parts=$true;
         Apply={
             Set-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Edge" "ShowCollectionsFeature" 0
             Set-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Edge" "PersonalizationReportingEnabled" 0
@@ -786,7 +805,7 @@ $RoninDB = @{
         Check={ Test-Reg-Read "HKLM:\SOFTWARE\Policies\Microsoft\Edge" "ShoppingAssistantEnabled" 0 }
     }
 
-    "Priv_24H2_AI" = @{
+    "Priv_24H2_AI" = @{ Parts=$true;
         Apply={
             Set-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI" "TurnOffClickToDo" 1
             Set-Reg "HKCU:\Software\Microsoft\Notepad" "ShowCopilot" 0
@@ -800,7 +819,7 @@ $RoninDB = @{
         Check={ Test-Reg-Read "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsAI" "TurnOffClickToDo" 1 }
     }
 
-    "Priv_TeleTasks" = @{ 
+    "Priv_TeleTasks" = @{ Parts=$true; 
         SlowCheck=$true
         Warning="Disables CEIP and telemetry scheduled tasks. Some are system-protected on 24H2/25H2; the tweak reports applied if at least one was successfully disabled."
         Apply={ 
@@ -854,7 +873,7 @@ $RoninDB = @{
     # DisableAIDataAnalysis policy - silently, from another tab, every time. It now owns only its
     # tasks. Revert still removes those values when their owner isn't applied, which cleans up what
     # versions before 8.0 wrote here.
-    "Priv_AI_Telemetry" = @{
+    "Priv_AI_Telemetry" = @{ Parts=$true;
         SlowCheck=$true
         Warning="Disables the 24H2/25H2 AI telemetry tasks. Some are system-protected and cannot be disabled; the tweak reports applied if at least one was disabled (none present on your build = not applied)."
         Apply={
@@ -892,7 +911,7 @@ $RoninDB = @{
         } 
     }
 
-    "Priv_Feedback" = @{ 
+    "Priv_Feedback" = @{ Parts=$true; 
         Warning="Feedback App removal is permanent (reinstall it from the Microsoft Store). Revert restores the DiagTrack and dmwappushservice services."
         Apply={ 
             try { Get-AppxPackage *feedback* -ErrorAction SilentlyContinue | ForEach-Object { Remove-AppxPackage -Package $_.PackageFullName -ErrorAction SilentlyContinue } } catch {}
@@ -936,7 +955,7 @@ $RoninDB = @{
     "Priv_TypingInsights" = @{ Apply={ Set-Reg "HKCU:\Software\Microsoft\Input\Settings" "InsightsEnabled" 0 }; Revert={ Set-Reg "HKCU:\Software\Microsoft\Input\Settings" "InsightsEnabled" 1 }; Check={ return (Test-Reg-Read "HKCU:\Software\Microsoft\Input\Settings" "InsightsEnabled" 0) } }
     "Priv_TailoredExp" = @{ Apply={ Set-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Privacy" "TailoredExperiencesAllowed" 0 }; Revert={ Set-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Privacy" "TailoredExperiencesAllowed" 1 }; Check={ return (Test-Reg-Read "HKCU:\Software\Microsoft\Windows\CurrentVersion\Privacy" "TailoredExperiencesAllowed" 0) } }
 
-    "Priv_EdgeCopilot" = @{
+    "Priv_EdgeCopilot" = @{ Parts=$true;
         Apply={
             # Documented Edge enterprise policies: block Copilot reading page content + hide M365 chat icon
             Set-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Edge" "CopilotPageContext" 0
@@ -951,7 +970,7 @@ $RoninDB = @{
         Check={ Test-Reg-Read "HKLM:\SOFTWARE\Policies\Microsoft\Edge" "CopilotPageContext" 0 }
     }
 
-    "Priv_AIExtras" = @{
+    "Priv_AIExtras" = @{ Parts=$true;
         Apply={
             # Paint generative AI (documented Paint policy CSP, 23H2+)
             Set-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Paint" "DisableImageCreator" 1
@@ -992,7 +1011,7 @@ $RoninDB = @{
     # Universal console mode (works on desktop / laptop / handheld - Steam Big Picture is a full
     # console UI on any hardware). Lives in the Gaming tab so HTPC/living-room desktops can use it,
     # not just handhelds. Renamed from HH_SteamDeck; Check reads live state so prior applies still register.
-    "Game_ConsoleMode" = @{
+    "Game_ConsoleMode" = @{ Parts=$true;
         Apply={
             $path = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
             Set-Reg "HKCU:\Software\Valve\Steam" "StartupMode" 1 "DWord"
@@ -1001,19 +1020,21 @@ $RoninDB = @{
             if ($steamPath) { $steamPath = $steamPath.Replace("/", "\"); Set-Reg $path "Steam" "`"$steamPath`" -gamepadui -silent" "String"; Log "Console Mode armed: this PC will boot into Steam Big Picture." }
             else { Log "Console Mode: Steam not found. Install Steam, then re-apply (StartupMode set, but boot-launch needs steam.exe)." }
         }
-        Revert={ Set-Reg "HKCU:\Software\Valve\Steam" "StartupMode" 0 "DWord"; Remove-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" "Steam" }
+        Revert={ Set-Reg "HKCU:\Software\Valve\Steam" "StartupMode" 0 "DWord"
+            # Back to a normal Steam start since? Then that autostart is the user's.
+            if ("$((Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue).Steam)" -match "-gamepadui") { Remove-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" "Steam" } }
         Check={ $internal = Test-Reg-Read "HKCU:\Software\Valve\Steam" "StartupMode" 1; $runKey = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -ErrorAction SilentlyContinue).Steam; return ($internal -and ($runKey -match "-gamepadui")) }
     }
 
-    "HH_HibernateBtn" = @{ 
+    "HH_HibernateBtn" = @{ PowerSet=@( @{I="HH_HibernateBtn"; S="4f971e89-eebd-4455-a8de-9e59040e7347"; G="7648efa3-dd9c-4e3e-b566-50f929386280"; V=2} ); Parts=$true; 
         Apply={ # Record this machine's original value BEFORE changing it (restored exactly on Revert).
             Save-PowerOriginal "HH_HibernateBtn" sub_buttons 7648efa3-dd9c-4e3e-b566-50f929386280;
-            powercfg /setacvalueindex scheme_current sub_buttons 7648efa3-dd9c-4e3e-b566-50f929386280 2; powercfg /setdcvalueindex scheme_current sub_buttons 7648efa3-dd9c-4e3e-b566-50f929386280 2; powercfg /setactive scheme_current }
+            powercfg /setacvalueindex scheme_current sub_buttons 7648efa3-dd9c-4e3e-b566-50f929386280 2; powercfg /setdcvalueindex scheme_current sub_buttons 7648efa3-dd9c-4e3e-b566-50f929386280 2; powercfg /setactive scheme_current; Save-PowerOriginal "HH_HibernateBtn" sub_buttons 7648efa3-dd9c-4e3e-b566-50f929386280 -Wrote }
         Revert={ Restore-PowerOriginal "HH_HibernateBtn" sub_buttons 7648efa3-dd9c-4e3e-b566-50f929386280 1 1 'Both' }
         Check={ $v = Get-PowerIndex sub_buttons 7648efa3-dd9c-4e3e-b566-50f929386280; return ($null -ne $v -and $v.AC -eq 2 -and $v.DC -eq 2) }
     }
 
-    "HH_WakeTimers" = @{ 
+    "HH_WakeTimers" = @{ PowerSet=@( @{I="HH_WakeTimers"; S="238c9fa8-0aad-41ed-83f4-97be242c8f20"; G="bd3b7116-3b1b-43b5-b725-3003e2754d52"; V=0} ); Parts=$true; 
         Apply={ # Record this machine's original value BEFORE changing it (restored exactly on Revert).
             Save-PowerOriginal "HH_WakeTimers" sub_sleep bd3b7116-3b1b-43b5-b725-3003e2754d52;
             
@@ -1022,21 +1043,22 @@ $RoninDB = @{
                 & powercfg /setdcvalueindex scheme_current sub_sleep bd3b7116-3b1b-43b5-b725-3003e2754d52 0 2>&1 | Out-Null
                 & powercfg /setactive scheme_current 2>&1 | Out-Null
             } catch { Log "  - WakeTimers Apply error: $($_.Exception.Message)" }
+            Save-PowerOriginal "HH_WakeTimers" sub_sleep bd3b7116-3b1b-43b5-b725-3003e2754d52 -Wrote
         }
         Revert={ Restore-PowerOriginal "HH_WakeTimers" sub_sleep bd3b7116-3b1b-43b5-b725-3003e2754d52 1 1 'Both' }; Check={ $v = Get-PowerIndex 238c9fa8-0aad-41ed-83f4-97be242c8f20 bd3b7116-3b1b-43b5-b725-3003e2754d52; return ($null -ne $v -and $v.AC -eq 0) } }
     
-    "HH_Standby" = @{ 
+    "HH_Standby" = @{ PowerSet=@( @{I="HH_Standby"; S="fea3413e-7e05-4911-9a71-700331f1c294"; G="F15576E8-98B7-4186-B944-EAFA664402D9"; V=0} ); Parts=$true; 
         SlowCheck=$true
         Apply={ # Record this machine's original value BEFORE changing it (restored exactly on Revert).
             Save-PowerOriginal "HH_Standby" sub_none F15576E8-98B7-4186-B944-EAFA664402D9;
-            powercfg /setacvalueindex scheme_current sub_none F15576E8-98B7-4186-B944-EAFA664402D9 0; powercfg /setdcvalueindex scheme_current sub_none F15576E8-98B7-4186-B944-EAFA664402D9 0; powercfg /setactive scheme_current }
+            powercfg /setacvalueindex scheme_current sub_none F15576E8-98B7-4186-B944-EAFA664402D9 0; powercfg /setdcvalueindex scheme_current sub_none F15576E8-98B7-4186-B944-EAFA664402D9 0; powercfg /setactive scheme_current; Save-PowerOriginal "HH_Standby" sub_none F15576E8-98B7-4186-B944-EAFA664402D9 -Wrote }
         Revert={ Restore-PowerOriginal "HH_Standby" sub_none F15576E8-98B7-4186-B944-EAFA664402D9 1 1 'Both' }
         Check={ $v = Get-PowerIndex sub_none F15576E8-98B7-4186-B944-EAFA664402D9; return ($null -ne $v -and $v.AC -eq 0) }
     } 
     
-    "HH_WifiPower" = @{ SlowCheck=$true; Apply={ # Record this machine's original value BEFORE changing it (restored exactly on Revert).
+    "HH_WifiPower" = @{ PowerSet=@( @{I="HH_WifiPower"; S="19cbb8fa-5279-450e-9fac-8a3d5fedd0c1"; G="12bbebe6-58d6-4636-95bb-3217ef867c1a"; V=0} ); Parts=$true; SlowCheck=$true; Apply={ # Record this machine's original value BEFORE changing it (restored exactly on Revert).
             Save-PowerOriginal "HH_WifiPower" 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 12bbebe6-58d6-4636-95bb-3217ef867c1a;
-            $regPath = "HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a"; if(Test-Path $regPath){ Set-ItemProperty -Path $regPath -Name "Attributes" -Value 2 -Type DWord -Force }; powercfg /setacvalueindex scheme_current 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 12bbebe6-58d6-4636-95bb-3217ef867c1a 0; powercfg /setdcvalueindex scheme_current 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 12bbebe6-58d6-4636-95bb-3217ef867c1a 0; powercfg /setactive scheme_current }; Revert={ Restore-PowerOriginal "HH_WifiPower" 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 12bbebe6-58d6-4636-95bb-3217ef867c1a 0 2 'Both' }; Check={ $v = Get-PowerIndex 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 12bbebe6-58d6-4636-95bb-3217ef867c1a; return ($null -ne $v -and $v.AC -eq 0) } }
+            $regPath = "HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerSettings\19cbb8fa-5279-450e-9fac-8a3d5fedd0c1\12bbebe6-58d6-4636-95bb-3217ef867c1a"; if(Test-Path $regPath){ Set-ItemProperty -Path $regPath -Name "Attributes" -Value 2 -Type DWord -Force }; powercfg /setacvalueindex scheme_current 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 12bbebe6-58d6-4636-95bb-3217ef867c1a 0; powercfg /setdcvalueindex scheme_current 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 12bbebe6-58d6-4636-95bb-3217ef867c1a 0; powercfg /setactive scheme_current; Save-PowerOriginal "HH_WifiPower" 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 12bbebe6-58d6-4636-95bb-3217ef867c1a -Wrote }; Revert={ Restore-PowerOriginal "HH_WifiPower" 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 12bbebe6-58d6-4636-95bb-3217ef867c1a 0 2 'Both' }; Check={ $v = Get-PowerIndex 19cbb8fa-5279-450e-9fac-8a3d5fedd0c1 12bbebe6-58d6-4636-95bb-3217ef867c1a; return ($null -ne $v -and $v.AC -eq 0) } }
     "HH_BtFix" = @{ Apply={ Set-Reg "HKLM:\SYSTEM\CurrentControlSet\Services\BthPort\Parameters" "DisableSelectiveSuspend" 1 }; Revert={ Set-Reg "HKLM:\SYSTEM\CurrentControlSet\Services\BthPort\Parameters" "DisableSelectiveSuspend" 0 }; Check={ Test-Reg-Read "HKLM:\SYSTEM\CurrentControlSet\Services\BthPort\Parameters" "DisableSelectiveSuspend" 1 } }
     
     "HH_CoreIso" = @{ 
@@ -1053,7 +1075,7 @@ $RoninDB = @{
         Check={ Test-Reg-Read "HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity" "Enabled" 0 } 
     }
     
-    "HH_DeviceGuard" = @{ 
+    "HH_DeviceGuard" = @{ Parts=$true; 
         Reboot=$true; 
         Apply={ 
             if (Test-BitLocker) { Log "SAFEGUARD: Skipping Device Guard tweak to prevent BitLocker Boot Loop."; return }
@@ -1070,7 +1092,7 @@ $RoninDB = @{
         Check={ $c1 = Test-Reg-Read "HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeviceGuard" "EnableVirtualizationBasedSecurity" 0; $c2 = Test-Reg-Read "HKLM:\SYSTEM\CurrentControlSet\Control\Lsa" "LsaCfgFlags" 0; return ($c1 -and $c2) } 
     }
 
-    "HH_UsbSuspend" = @{ 
+    "HH_UsbSuspend" = @{ PowerSet=@( @{I="HH_UsbSuspend"; S="2a737441-1930-4402-8d77-b352172fdf33"; G="48e6b7a6-50f5-4782-a5d4-53bb8f07e226"; V=0} ); Parts=$true; 
         Apply={ # Record this machine's original value BEFORE changing it (restored exactly on Revert).
             Save-PowerOriginal "HH_UsbSuspend" 2a737441-1930-4402-8d77-b352172fdf33 48e6b7a6-50f5-4782-a5d4-53bb8f07e226;
             
@@ -1080,6 +1102,7 @@ $RoninDB = @{
                 $sa = & powercfg /setactive scheme_current 2>&1
                 if ($LASTEXITCODE -ne 0) { Log "  - powercfg returned exit code $LASTEXITCODE" }
             } catch { Log "  - USB Suspend Apply error: $($_.Exception.Message)" }
+            Save-PowerOriginal "HH_UsbSuspend" 2a737441-1930-4402-8d77-b352172fdf33 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 -Wrote
         }
         Revert={ Restore-PowerOriginal "HH_UsbSuspend" 2a737441-1930-4402-8d77-b352172fdf33 48e6b7a6-50f5-4782-a5d4-53bb8f07e226 1 1 'Both' }
         Check={ $v = Get-PowerIndex 2a737441-1930-4402-8d77-b352172fdf33 48e6b7a6-50f5-4782-a5d4-53bb8f07e226; return ($null -ne $v -and $v.AC -eq 0) }
@@ -1087,13 +1110,15 @@ $RoninDB = @{
     
     "HH_EdgeSwipe" = @{ Apply={ Set-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" "AllowEdgeSwipe" 0 }; Revert={ Remove-Reg "HKLM:\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" "AllowEdgeSwipe" }; Check={ Test-Reg-Read "HKLM:\SOFTWARE\Policies\Microsoft\Windows\EdgeUI" "AllowEdgeSwipe" 0 } }
     
-    "HH_Encryption" = @{ UserState=$true; 
+    "HH_Encryption" = @{ OffIsDone=$true; UndoManual=$true; UserState=$true; 
         SlowCheck=$true; 
         Warning="Re-encrypting your drive requires manual setup via Windows Settings -> Privacy & Security -> Device Encryption."
         Apply={
             if ($SyncHash.SlowCheckCache) { $SyncHash.SlowCheckCache.Remove('HH_Encryption') }
-            $vol = Get-CimInstance -ClassName Win32_EncryptableVolume -Namespace "root/cimv2/Security/MicrosoftVolumeEncryption" -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter -eq "C:" };
-            if ($vol -and ($vol.ProtectionStatus -eq 0)) { return }
+            $now = Get-DriveEncryption
+            if ($null -eq $now.Off) { throw "Windows didn't say whether drive C: is encrypted, so nothing was changed." }
+            if ($SyncHash.SlowCheckCache) { $SyncHash.SlowCheckCache['HH_Encryption'] = $now.Off }      # what the verify reads if nothing is started below
+            if ($now.Off) { return }
 
             # The confirmation used to be a modal, ownerless WinForms MessageBox shown via
             # Dispatcher.Invoke FROM THE ENGINE THREAD - the exact pattern that froze the app in the
@@ -1102,14 +1127,30 @@ $RoninDB = @{
             # confirmation recorded = no decryption, whatever path reached this Apply.
             if (-not $SyncHash.EncryptionConfirmed) { Log "Decryption NOT started: it was not confirmed. Tick the box and click Apply again to be asked."; return }
             $SyncHash.EncryptionConfirmed = $false   # one confirmation = one decryption
-            Start-Process "manage-bde" -ArgumentList "-off C:" -NoNewWindow
+            if ($SyncHash.SlowCheckCache) { $SyncHash.SlowCheckCache.Remove('HH_Encryption') }
+            $code = Invoke-RoninProcess "manage-bde" "-off C:" 1
+            # Windows can show the change a moment late, and the exit code alone proves nothing: ask the drive.
+            $until = (Get-Date).AddSeconds(10)
+            while ($true) {
+                $SyncHash.LastBeat = Get-Date
+                $now = Get-DriveEncryption
+                if ($now.Off -or (Get-Date) -ge $until) { break }
+                Start-Sleep -Seconds 1
+            }
+            if (-not $now.Off) { throw "Windows doesn't show drive C: as decrypting (manage-bde exit code: $(if ($null -eq $code) { 'none' } else { $code })). Before you restart, look in Control Panel -> BitLocker." }
+            if ($SyncHash.SlowCheckCache) { $SyncHash.SlowCheckCache['HH_Encryption'] = $now.Off }
             # The BitLocker watcher polls once a minute when idle; make it poll every 5 s for a while
             # so the "DO NOT RESTART - DECRYPTING [x%]" banner appears right away.
             $SyncHash.BdeFastUntil = (Get-Date).AddMinutes(5)
             Log "Decryption Initiated. Check Control Panel -> BitLocker for progress. DO NOT RESTART until 100% complete."
         };
         RevertNote="Windows can only turn drive encryption back on from Settings > Privacy & security > Device encryption, which Ronin has opened for you."
-        Revert={ if ($SyncHash.SlowCheckCache) { $SyncHash.SlowCheckCache.Remove('HH_Encryption') }; Start-Process "ms-settings:deviceencryption" -ErrorAction SilentlyContinue }
+        Revert={
+            if ($SyncHash.SlowCheckCache) { $SyncHash.SlowCheckCache.Remove('HH_Encryption') }; Start-Process "ms-settings:deviceencryption" -ErrorAction SilentlyContinue
+            $now = Get-DriveEncryption
+            if ($null -eq $now.Off) { throw "Windows didn't say whether drive C: is encrypted, so Ronin can't tell if this is undone. Check it in Settings > Privacy & security > Device encryption." }
+            if ($SyncHash.SlowCheckCache) { $SyncHash.SlowCheckCache['HH_Encryption'] = $now.Off }
+        }
         Check={
             # The Win32_EncryptableVolume (BitLocker) WMI provider takes ~5s on machines without
             # active encryption. Cache it for the session - status only changes via a multi-minute
@@ -1125,8 +1166,7 @@ $RoninDB = @{
                     Start-Sleep -Milliseconds 100
                 }
             }
-            $s = Get-CimInstance -ClassName Win32_EncryptableVolume -Namespace "root/cimv2/Security/MicrosoftVolumeEncryption" -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter -eq "C:" };
-            $r = if (!$s) { $true } else { ($s.ProtectionStatus -eq 0) }
+            $r = (Get-DriveEncryption).Off
             if ($SyncHash.SlowCheckCache) { $SyncHash.SlowCheckCache['HH_Encryption'] = $r }
             return $r
         }
@@ -1136,7 +1176,7 @@ $RoninDB = @{
     # "Instant Menu Delay" is applied (that silently undid the System Core tweak), and
     # WaitToKillAppTimeout comes back as it was - Windows 11 has no such value by default, and the
     # old revert wrote "5000", a setting the PC never had.
-    "HH_TouchResponse" = @{ Shares="Sys_MenuDelay"
+    "HH_TouchResponse" = @{ Parts=$true; Shares="Sys_MenuDelay"
         Apply={ Save-RegOriginal "HH_TouchResponse.Wait" "HKCU:\Control Panel\Desktop" "WaitToKillAppTimeout"; Set-Reg "HKCU:\Control Panel\Desktop" "MenuShowDelay" "0" "String"; Set-Reg "HKCU:\Control Panel\Desktop" "WaitToKillAppTimeout" "2000" "String" }
         Revert={
             if (-not (Test-AppliedMark "Sys_MenuDelay")) { Set-Reg "HKCU:\Control Panel\Desktop" "MenuShowDelay" "400" "String" }
@@ -1154,11 +1194,16 @@ $RoninDB = @{
     # and on current builds it is not a service at all (it is launched on demand), so the tweak
     # showed ON for everyone, applied or not. It now mirrors Apply: the AppCaptureEnabled value
     # always, plus "not running" only where the service exists. Revert restores the recorded value.
-    "HH_GameBarWriter" = @{
+    "HH_GameBarWriter" = @{ Parts=$true;
         Apply={ Save-RegOriginal "HH_GameBarWriter.AppCapture" "HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR" "AppCaptureEnabled"; Stop-Service "GameBarPresenceWriter" -Force -ErrorAction SilentlyContinue; Set-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR" "AppCaptureEnabled" 0 }
         Revert={
             if (-not (Restore-RegOriginal "HH_GameBarWriter.AppCapture" "HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR" "AppCaptureEnabled")) { Set-Reg "HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR" "AppCaptureEnabled" 1 }
-            if (Get-Service "GameBarPresenceWriter" -ErrorAction SilentlyContinue) { Set-Service "GameBarPresenceWriter" -StartupType Manual -ErrorAction SilentlyContinue; Start-Service "GameBarPresenceWriter" -ErrorAction SilentlyContinue }
+            # Ronin only stops this service. Disabled is somebody else's choice; stopping by itself after a good start is normal.
+            $s = Get-Service "GameBarPresenceWriter" -ErrorAction SilentlyContinue
+            if ($s -and "$($s.StartType)" -ne "Disabled") {
+                $refused = $null; try { Start-Service "GameBarPresenceWriter" -ErrorAction Stop } catch { $refused = $_.Exception.Message }
+                if ($refused -and "$((Get-Service "GameBarPresenceWriter" -ErrorAction SilentlyContinue).Status)" -ne "Running") { Log "  - The Game Bar service could not be started again: $refused"; $Global:RoninFails++ }
+            }
         }
         Check={ $c1 = Test-Reg-Read "HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR" "AppCaptureEnabled" 0; $s = Get-Service "GameBarPresenceWriter" -ErrorAction SilentlyContinue; if (!$s) { return $c1 }; return ($c1 -and $s.Status -ne "Running") }
     }
@@ -1187,7 +1232,7 @@ $RoninDB = @{
         Check={ $s=Get-Service "ArmouryCrateService" -ErrorAction SilentlyContinue; if ($s) { return ($s.StartType -ne "Automatic" -and $s.Status -ne "Running") } return $false }
     }
     
-    "HH_Legion_Space" = @{
+    "HH_Legion_Space" = @{ Parts=$true;
         SlowCheck=$true;
         Apply={
             if ($SyncHash.SlowCheckCache) { $SyncHash.SlowCheckCache.Remove('HH_Legion_Space') }
@@ -1277,27 +1322,29 @@ $RoninDB = @{
     "HH_BoostMode_AC" = @{ SlowCheck=$true; Apply={ param($v)
             # Record this machine's original value BEFORE changing it (restored exactly on Revert).
             Save-PowerOriginal "HH_BoostMode_AC" sub_processor be337238-0d82-4146-a960-4f3749d470c7
-            powercfg /setacvalueindex scheme_current sub_processor be337238-0d82-4146-a960-4f3749d470c7 $v; powercfg /setactive scheme_current }; Revert={ Restore-PowerOriginal "HH_BoostMode_AC" sub_processor be337238-0d82-4146-a960-4f3749d470c7 $null $null 'AC' }; Check={ $v = Get-CpuBoostMode "AC"; if ($v -gt 3) { $v = switch ($v) { 4 {3} 5 {2} 6 {3} default {3} } }; return $v } }
+            powercfg /setacvalueindex scheme_current sub_processor be337238-0d82-4146-a960-4f3749d470c7 $v; powercfg /setactive scheme_current; Save-PowerOriginal "HH_BoostMode_AC" sub_processor be337238-0d82-4146-a960-4f3749d470c7 -Wrote }; Revert={ Restore-PowerOriginal "HH_BoostMode_AC" sub_processor be337238-0d82-4146-a960-4f3749d470c7 $null $null 'AC' }; Check={ $v = Get-CpuBoostMode "AC"; if ($v -gt 3) { $v = switch ($v) { 4 {3} 5 {2} 6 {3} default {3} } }; return $v } }
     "HH_BoostMode_DC" = @{ SlowCheck=$true; Apply={ param($v)
             # Record this machine's original value BEFORE changing it (restored exactly on Revert).
             Save-PowerOriginal "HH_BoostMode_DC" sub_processor be337238-0d82-4146-a960-4f3749d470c7
-            powercfg /setdcvalueindex scheme_current sub_processor be337238-0d82-4146-a960-4f3749d470c7 $v; powercfg /setactive scheme_current }; Revert={ Restore-PowerOriginal "HH_BoostMode_DC" sub_processor be337238-0d82-4146-a960-4f3749d470c7 $null $null 'DC' }; Check={ $v = Get-CpuBoostMode "DC"; if ($v -gt 3) { $v = switch ($v) { 4 {3} 5 {2} 6 {3} default {3} } }; return $v } }
+            powercfg /setdcvalueindex scheme_current sub_processor be337238-0d82-4146-a960-4f3749d470c7 $v; powercfg /setactive scheme_current; Save-PowerOriginal "HH_BoostMode_DC" sub_processor be337238-0d82-4146-a960-4f3749d470c7 -Wrote }; Revert={ Restore-PowerOriginal "HH_BoostMode_DC" sub_processor be337238-0d82-4146-a960-4f3749d470c7 $null $null 'DC' }; Check={ $v = Get-CpuBoostMode "DC"; if ($v -gt 3) { $v = switch ($v) { 4 {3} 5 {2} 6 {3} default {3} } }; return $v } }
     
     # 5-TIER SHOGUN EPP MATH (0 = 0, 1 = 33, 2 = 50, 3 = 85, 4 = 100)
     "HH_EPP_AC" = @{ SlowCheck=$true; Apply={ param($v)
             # Record this machine's original value BEFORE changing it (restored exactly on Revert).
             Save-PowerOriginal "HH_EPP_AC" sub_processor 36687f9e-e3a5-4dbf-b1dc-15eb381c6863
-            $epp = switch($v){0{0}1{33}2{50}3{85}4{100}Default{50}}; powercfg /setacvalueindex scheme_current sub_processor 36687f9e-e3a5-4dbf-b1dc-15eb381c6863 $epp; powercfg /setactive scheme_current }; Revert={ Restore-PowerOriginal "HH_EPP_AC" sub_processor 36687f9e-e3a5-4dbf-b1dc-15eb381c6863 $null $null 'AC' }; Check={ $val=(Get-EPP-Value "AC"); if($val -le 10){0}elseif($val -le 40){1}elseif($val -le 60){2}elseif($val -le 90){3}else{4} } }
+            $epp = switch($v){0{0}1{33}2{50}3{85}4{100}Default{50}}; powercfg /setacvalueindex scheme_current sub_processor 36687f9e-e3a5-4dbf-b1dc-15eb381c6863 $epp; powercfg /setactive scheme_current; Save-PowerOriginal "HH_EPP_AC" sub_processor 36687f9e-e3a5-4dbf-b1dc-15eb381c6863 -Wrote }; Revert={ Restore-PowerOriginal "HH_EPP_AC" sub_processor 36687f9e-e3a5-4dbf-b1dc-15eb381c6863 $null $null 'AC' }; Check={ $val=(Get-EPP-Value "AC"); if($val -le 10){0}elseif($val -le 40){1}elseif($val -le 60){2}elseif($val -le 90){3}else{4} } }
     "HH_EPP_DC" = @{ SlowCheck=$true; Apply={ param($v)
             # Record this machine's original value BEFORE changing it (restored exactly on Revert).
             Save-PowerOriginal "HH_EPP_DC" sub_processor 36687f9e-e3a5-4dbf-b1dc-15eb381c6863
-            $epp = switch($v){0{0}1{33}2{50}3{85}4{100}Default{50}}; powercfg /setdcvalueindex scheme_current sub_processor 36687f9e-e3a5-4dbf-b1dc-15eb381c6863 $epp; powercfg /setactive scheme_current }; Revert={ Restore-PowerOriginal "HH_EPP_DC" sub_processor 36687f9e-e3a5-4dbf-b1dc-15eb381c6863 $null $null 'DC' }; Check={ $val=(Get-EPP-Value "DC"); if($val -le 10){0}elseif($val -le 40){1}elseif($val -le 60){2}elseif($val -le 90){3}else{4} } }
+            $epp = switch($v){0{0}1{33}2{50}3{85}4{100}Default{50}}; powercfg /setdcvalueindex scheme_current sub_processor 36687f9e-e3a5-4dbf-b1dc-15eb381c6863 $epp; powercfg /setactive scheme_current; Save-PowerOriginal "HH_EPP_DC" sub_processor 36687f9e-e3a5-4dbf-b1dc-15eb381c6863 -Wrote }; Revert={ Restore-PowerOriginal "HH_EPP_DC" sub_processor 36687f9e-e3a5-4dbf-b1dc-15eb381c6863 $null $null 'DC' }; Check={ $val=(Get-EPP-Value "DC"); if($val -le 10){0}elseif($val -le 40){1}elseif($val -le 60){2}elseif($val -le 90){3}else{4} } }
 
     # --- ADVANCED ---
     "Adv_InputLatency" = @{ Apply={ Set-Reg "HKLM:\SYSTEM\CurrentControlSet\Services\Kbdclass\Parameters" "KeyboardDataQueueSize" 50 }; Revert={ Set-Reg "HKLM:\SYSTEM\CurrentControlSet\Services\Kbdclass\Parameters" "KeyboardDataQueueSize" 100 }; Check={ Test-Reg-Read "HKLM:\SYSTEM\CurrentControlSet\Services\Kbdclass\Parameters" "KeyboardDataQueueSize" 50 } }
     "Adv_Priority" = @{ Apply={ Set-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\PriorityControl" "Win32PrioritySeparation" 38 }; Revert={ Set-Reg "HKLM:\SYSTEM\CurrentControlSet\Control\PriorityControl" "Win32PrioritySeparation" 2 }; Check={ Test-Reg-Read "HKLM:\SYSTEM\CurrentControlSet\Control\PriorityControl" "Win32PrioritySeparation" 38 } }
     
-    "Adv_Storage" = @{ 
+    "Adv_Storage" = @{ Parts=$true; 
+        # (Windows adds 0x80000000 to the last-access value itself: 2147483649 is fsutil's 1.)
+        Writes=@( @{P="HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem"; N="NtfsDisable8dot3NameCreation"; V=1}, @{P="HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem"; N="NtfsDisableLastAccessUpdate"; V=1}, @{P="HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem"; N="NtfsDisableLastAccessUpdate"; V=2147483649} )
         SlowCheck=$true; 
         Apply={
             # fsutil only writes these two FileSystem values, so recording them captures the original.
@@ -1309,13 +1356,13 @@ $RoninDB = @{
         # access on every read": both AWAY from the Windows defaults (2 = per-volume, 2 = system-
         # managed), costing NTFS performance. Restores the recorded values; true defaults otherwise.
         Revert={
-            if (-not (Restore-RegOriginal "Adv_Storage.8dot3" "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" "NtfsDisable8dot3NameCreation")) { fsutil behavior set disable8dot3 2 }
-            if (-not (Restore-RegOriginal "Adv_Storage.LastAccess" "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" "NtfsDisableLastAccessUpdate")) { fsutil behavior set disablelastaccess 2 }
+            if (-not (Restore-RegOriginal "Adv_Storage.8dot3" "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" "NtfsDisable8dot3NameCreation") -and (Test-Reg-Read "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" "NtfsDisable8dot3NameCreation" 1)) { fsutil behavior set disable8dot3 2 }
+            if (-not (Restore-RegOriginal "Adv_Storage.LastAccess" "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" "NtfsDisableLastAccessUpdate") -and ((Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem").NtfsDisableLastAccessUpdate -band 1)) { fsutil behavior set disablelastaccess 2 }
         }
         Check={ $c1 = Test-Reg-Read "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" "NtfsDisable8dot3NameCreation" 1; $la = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem" -Name "NtfsDisableLastAccessUpdate" -ErrorAction SilentlyContinue).NtfsDisableLastAccessUpdate; return ($c1 -and ($null -ne $la) -and (($la -band 1) -eq 1)) }
     }
     
-    "Adv_UltPower" = @{ UserState=$true; 
+    "Adv_UltPower" = @{ OffIsDone=$true; UserState=$true; 
         SlowCheck=$true; 
         # The old Apply duplicated the Ultimate Performance template (Windows gives the copy a NEW
         # random GUID) and then activated the TEMPLATE GUID, which usually isn't an installed plan -
@@ -1395,7 +1442,7 @@ $RoninDB = @{
         Check={ try { (Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).AutomaticManagedPagefile -eq $false } catch { $false } } 
     }
     
-    "Adv_NetPower" = @{
+    "Adv_NetPower" = @{ Parts=$true;
         SlowCheck=$true;
         # Per adapter, skipping "Not Present" ghosts (an old Wi-Fi card / unplugged USB dongle still
         # registered with Windows). The old Check sampled only the FIRST adapter, which on the dev PC
@@ -1413,7 +1460,11 @@ $RoninDB = @{
             if ($SyncHash.SlowCheckCache) { $SyncHash.SlowCheckCache.Remove('Adv_NetPower') }
             foreach ($ad in @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue)) {
                 if ($ad.Status -eq 'Not Present') { continue }
-                try { Set-NetAdapterPowerManagement -Name $ad.Name -AllowComputerToTurnOffDevice Enabled -ErrorAction Stop } catch {}
+                # Only one that still reads Disabled is Ronin's; an adapter without the setting reads Unsupported or not at all.
+                $read = { "$((Get-NetAdapterPowerManagement -Name $ad.Name -ErrorAction SilentlyContinue).AllowComputerToTurnOffDevice)" }
+                if ((& $read) -ne 'Disabled') { continue }
+                try { Set-NetAdapterPowerManagement -Name $ad.Name -AllowComputerToTurnOffDevice Enabled -ErrorAction Stop } catch { Log "  - $($ad.Name): $($_.Exception.Message)" }
+                if ((& $read) -eq 'Disabled') { Log "  - $($ad.Name): power saving is still switched off."; $Global:RoninFails++ }
             }
         }
         Check={
@@ -1436,7 +1487,7 @@ $RoninDB = @{
         }
     }
     
-    "Adv_PhotoViewer" = @{ 
+    "Adv_PhotoViewer" = @{ Parts=$true; 
         # Reverts by restoring the original file association, or deleting the key if Ronin
         # created it. Removing a "(default)" value is a silent no-op (see Sys_DupliDrive), so
         # the old revert left Photo Viewer associated forever.
@@ -1452,8 +1503,16 @@ $RoninDB = @{
             foreach ($ext in @(".jpg", ".png")) {
                 $p = "HKCU:\Software\Classes\$ext"
                 $orig = Get-OriginalState "Adv_PhotoViewer$ext"
-                if (-not $orig -or $orig -eq "ABSENT") { Remove-Item -Path $p -Recurse -Force -ErrorAction SilentlyContinue }
-                else { Set-Reg $p "(default)" ($orig.Substring(2)) "String" }
+                if ($orig -and $orig -ne "ABSENT") { Set-Reg $p "(default)" ($orig.Substring(2)) "String" }
+                elseif (Test-Reg-Read $p "(default)" "PhotoViewer.FileAssoc.Tiff") {
+                    # Ronin made this key. Anything added to it since (Open with...) stays; then only the association goes.
+                    $k = Get-Item $p
+                    try {
+                        if ($k.ValueCount -gt 1 -or $k.SubKeyCount) { (Get-Item "HKCU:\Software\Classes").OpenSubKey($ext, $true).DeleteValue('') }
+                        else { Remove-Item -Path $p -Recurse -Force -ErrorAction Stop }
+                    } catch { Log "  - ${ext}: $($_.Exception.Message)" }
+                    if (Test-Reg-Read $p "(default)" "PhotoViewer.FileAssoc.Tiff") { Log "  - Photo Viewer is still set for $ext files."; $Global:RoninFails++ }
+                }
                 Clear-OriginalState "Adv_PhotoViewer$ext"
             }
         }
@@ -1470,7 +1529,7 @@ $RoninDB = @{
     # EXPERT: fully REMOVE the Recall optional feature (Microsoft's official uninstall path),
     # not just policy-disable it like Sys_Recall. More aggressive and less cleanly reversible.
     # No-op on builds where the feature isn't present (Check returns false).
-    "Adv_RecallRemove" = @{ UserState=$true; Reboot=$true; SlowCheck=$true; Warning="Fully removes the Recall component (Disable-WindowsOptionalFeature). Re-adding it requires toggling this back on plus a reboot. The standard Privacy > Disable Recall policy is enough for most users."; Apply={ Disable-WindowsOptionalFeature -Online -FeatureName "Recall" -NoRestart -ErrorAction SilentlyContinue | Out-Null }; Revert={ Enable-WindowsOptionalFeature -Online -FeatureName "Recall" -NoRestart -ErrorAction SilentlyContinue | Out-Null }; Check={ $f = Get-WindowsOptionalFeature -Online -FeatureName "Recall" -ErrorAction SilentlyContinue; if (!$f) { return $false }; return ($f.State -ne "Enabled") } }
+    "Adv_RecallRemove" = @{ UserState=$true; Reboot=$true; SlowCheck=$true; Warning="Fully removes the Recall component (Disable-WindowsOptionalFeature). Re-adding it requires toggling this back on plus a reboot. The standard Privacy > Disable Recall policy is enough for most users."; Apply={ Disable-WindowsOptionalFeature -Online -FeatureName "Recall" -NoRestart -ErrorAction SilentlyContinue | Out-Null }; Revert={ Enable-WindowsOptionalFeature -Online -FeatureName "Recall" -NoRestart -ErrorAction SilentlyContinue | Out-Null }; Check={ $f = Get-WindowsOptionalFeature -Online -FeatureName "Recall" -ErrorAction SilentlyContinue; if (!$f) { return $false }; return ("$($f.State)" -notin "Enabled", "EnablePending") } }
 
     # WPBT (Windows Platform Binary Table): firmware mechanism OEMs use to auto-inject
     # their software (e.g. Armoury Crate) into Windows at every boot, even clean installs.
@@ -1484,7 +1543,7 @@ $RoninDB = @{
         Apply={ Enable-WindowsOptionalFeature -Online -FeatureName "NetFx3" -All -NoRestart -ErrorAction SilentlyContinue | Out-Null }
         Revert={ Disable-WindowsOptionalFeature -Online -FeatureName "NetFx3" -NoRestart -ErrorAction SilentlyContinue | Out-Null }
         Check={ (Get-WindowsOptionalFeature -Online -FeatureName "NetFx3" -ErrorAction SilentlyContinue).State -eq "Enabled" } }
-    "Adv_DirectPlay" = @{ UserState=$true; SlowCheck=$true
+    "Adv_DirectPlay" = @{ Parts=$true; UserState=$true; SlowCheck=$true
         Apply={
             $lc = Get-WindowsOptionalFeature -Online -FeatureName "LegacyComponents" -ErrorAction SilentlyContinue
             if ($lc) { Save-OriginalState "Adv_DirectPlay.Legacy" "$($lc.State)" }
@@ -1492,7 +1551,9 @@ $RoninDB = @{
         }
         Revert={
             Disable-WindowsOptionalFeature -Online -FeatureName "DirectPlay" -NoRestart -ErrorAction SilentlyContinue | Out-Null
-            if ((Get-OriginalState "Adv_DirectPlay.Legacy") -eq "Disabled") { Disable-WindowsOptionalFeature -Online -FeatureName "LegacyComponents" -NoRestart -ErrorAction SilentlyContinue | Out-Null }
+            if ((Get-OriginalState "Adv_DirectPlay.Legacy") -eq "Disabled") { Disable-WindowsOptionalFeature -Online -FeatureName "LegacyComponents" -NoRestart -ErrorAction SilentlyContinue | Out-Null
+                if ("$((Get-WindowsOptionalFeature -Online -FeatureName "LegacyComponents" -ErrorAction SilentlyContinue).State)" -eq "Enabled") { Log "  - Legacy Components is still switched on."; $Global:RoninFails++ }
+            }
             Clear-OriginalState "Adv_DirectPlay.Legacy"
         }
         Check={ (Get-WindowsOptionalFeature -Online -FeatureName "DirectPlay" -ErrorAction SilentlyContinue).State -eq "Enabled" } }
@@ -1597,20 +1658,23 @@ $RoninDB = @{
         Apply={ Invoke-SpecApply 'Dcl_WU_NoRestart' }; Revert={ Invoke-SpecRevert 'Dcl_WU_NoRestart' }; Check={ Test-Spec 'Dcl_WU_NoRestart' } }
     # Expires: a pause running out is the tweak doing what it said, not Windows undoing it - the
     # reset alert skips it and Invoke-ResetCheck quietly drops its ledger mark (Get-ExpiredTweaks).
-    "Dcl_WU_Pause" = @{ UserState=$true; Expires=$true
+    "Dcl_WU_Pause" = @{ Parts=$true; UserState=$true; Expires=$true
         Apply={ Set-WuPause 'Dcl_WU_Pause' 35 }
         Revert={ Restore-WuPause 'Dcl_WU_Pause' }
         Check={ $d = Get-WuPauseDaysLeft (Read-WuPauseExpiry); return ($d -gt 0 -and $d -le 36) } }
     # Expert only. "Off" = a one-year pause plus a raised pause ceiling; Ronin reminds the user every
     # 30 days (Banner_Updates). Never touches update services or policies, so Settings' own
     # "Resume updates" button still turns updates back on instantly.
-    "Dcl_WU_Off" = @{ UserState=$true; Expires=$true
+    "Dcl_WU_Off" = @{ Parts=$true; UserState=$true; Expires=$true
         Apply={ Set-WuPause 'Dcl_WU_Off' 365 }
         Revert={ Restore-WuPause 'Dcl_WU_Off' }
         Check={ return ((Get-WuPauseDaysLeft (Read-WuPauseExpiry)) -gt 36) } }
 }
 
 $AutoMap = @{ "Sys_VisualFX"="Auto_Visuals"; "Sys_DeviceInstall"="Auto_Drivers"; "Sys_RemoteAssist"="Auto_Remote"; "Sys_Recall"="Auto_Recall"; "Game_HAGS"="Auto_Hags"; "Game_GameMode"="Auto_GameMode"; "Sys_SysRestore"="Auto_SysRestore"; "Sys_UAC"="Auto_UAC"; "HH_CoreIso"="Auto_CoreIso"; "Priv_Tele"="Auto_Tele"; "Priv_AdID"="Auto_AdID"; "Priv_Loc"="Auto_Loc"; "Priv_Wifi"="Auto_Wifi"; "Priv_Bing"="Auto_Bing"; "Priv_Widgets"="Auto_Widgets"; "Priv_Copilot"="Auto_Copilot"; "Game_PCIe"="Auto_PCIe"; "Game_VariBright"="Auto_VariBright"; "Game_DPST"="Auto_DPST"; "Sys_AutoBright"="Auto_Bright"; "Priv_ConsumerFeatures"="Auto_Consumer"; "Priv_WER"="Auto_WER"; "Sys_CpuOpt"="Auto_CpuOpt"; "Sys_StartAds"="Auto_StartAds"; "Priv_ActivityUpload"="Auto_Activity" }
+# Auto Optimize's OPTIONAL group (8.1): on the page, but never ticked by LOAD RECOMMENDED and never part of the rank. UAC and
+# Memory Integrity protect the PC, and System Restore holds Ronin's own backups, so turning them off is the user's call.
+$AutoOptional = @('Sys_UAC', 'HH_CoreIso', 'Sys_SysRestore')
 
 # --- TWEAK DESCRIPTIONS ---
 # Centralized hover-text for tweaks, surfaced by the InfoDojo panel. Keyed by control name.

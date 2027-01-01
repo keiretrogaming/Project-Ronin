@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-    Project Ronin - Windows 11 Optimization Suite (Shogun Edition v8.0.0)
+    Project Ronin - Windows 11 Optimization Suite (Shogun Edition v8.1.0)
 
 .DESCRIPTION
     A graphical Windows 11 24H2/25H2 tweak utility inspired by Chris Titus Tech's WinUtil.
@@ -9,7 +9,7 @@
     tweaks it applied) under HKLM:\SOFTWARE\Ronin, so every revert restores your own setting.
 
 .NOTES
-    Version  : 8.0.0
+    Version  : 8.1.0
     Author   : KeiRetroGaming
     Project  : https://github.com/keiretrogaming/Project-Ronin
     License  : MIT (Open Source)
@@ -25,12 +25,27 @@
     is open and auditable at the project URL above.
 #>
 
-# --- PROJECT RONIN: CONTROLLER v8.0.0 ---
+# --- PROJECT RONIN: CONTROLLER v8.1.0 ---
 
-$Version = "8.0.0"
+$Version = "8.1.0"
 
 Try {
     $ErrorActionPreference = "Stop"
+
+    # --- 0a. ONE CULTURE FOR EVERY RONIN THREAD (8.1) ---
+    # PowerShell's -match / -like / -replace / -split and .NET's -f / ToString() follow the PC's regional format. On
+    # Turkish (and Azerbaijani) Windows "I" and "i" are different letters: Install Apps refused "CPUID.CPU-Z" as an
+    # invalid ID and the bug report's name redaction missed "TIM" for "Tim". On German Windows 1234 prints "1.234".
+    # Ronin's text is English and every test runs under en-US, so its threads use en-US formats and case rules. The
+    # display language (CurrentUICulture - what Windows' own tools print in) is NOT touched, and the diagnostic log
+    # still reports the user's own culture (Get-Culture reads the host, not this thread). The engine, the BitLocker
+    # watcher and the hardware collector pin it again on their own threads (a runspace starts with the host's).
+    $script:UserCulture = "$([Globalization.CultureInfo]::CurrentCulture.Name)"
+    try {
+        $script:RoninCulture = [Globalization.CultureInfo]::GetCultureInfo('en-US')
+        [Globalization.CultureInfo]::DefaultThreadCurrentCulture = $script:RoninCulture
+        [System.Threading.Thread]::CurrentThread.CurrentCulture = $script:RoninCulture
+    } catch {}
 
     # --- 0. PROFESSIONAL BOOTSTRAP & PROCESS ELEVATION ---
     if ([System.Environment]::OSVersion.Version.Major -ge 6) {
@@ -187,6 +202,9 @@ Try {
     $SyncHash.ConsoleLast = $window.FindName("Txt_ConsoleLast")   # 8.0 status bar: the console's newest line
     
     $SyncHash.JobQueue = [System.Collections.Queue]::Synchronized([System.Collections.Queue]::new())
+    # 8.1: Submit-RoninJob sets this after enqueueing; the idle engine waits on it (up to its usual 1 s), so a job
+    # starts the moment it's clicked. A plain .NET event: no scriptblock crosses threads.
+    $SyncHash.JobWake = New-Object System.Threading.AutoResetEvent($false)
     $SyncHash.Running = $true
     $SyncHash.StatusCache = [Hashtable]::Synchronized(@{})
     $SyncHash.ActiveTab = "Tab_Auto"
@@ -236,6 +254,7 @@ Try {
     # Inject Database and Memory Maps safely
     if (Get-Variable "RoninDB" -ErrorAction SilentlyContinue) { $iss.Variables.Add((New-Object System.Management.Automation.Runspaces.SessionStateVariableEntry("RoninDB", $RoninDB, ""))) }
     if (Get-Variable "AutoMap" -ErrorAction SilentlyContinue) { $iss.Variables.Add((New-Object System.Management.Automation.Runspaces.SessionStateVariableEntry("AutoMap", $AutoMap, ""))) }
+    if (Get-Variable "AutoOptional" -ErrorAction SilentlyContinue) { $iss.Variables.Add((New-Object System.Management.Automation.Runspaces.SessionStateVariableEntry("AutoOptional", $AutoOptional, ""))) }
 
     # CRITICAL: inject the global state RoninCore's functions depend on. Without these the
     # background engine runspace has $null log paths / snapshot cache, so EVERY Log,
@@ -260,18 +279,26 @@ Try {
         "Set-Reg", "Remove-Reg", "Test-Reg-Read", "Test-Reg-Robust",
         "Disable-Task", "Enable-Task", "Set-Service-Registry",
         "Get-PCIe-State", "Set-PCIe-Mode", "Get-CpuBoostMode",
-        "Get-EPP-Value", "Test-BitLocker", "Get-GpuRegistryPath", "Set-AMD-Feature", "Get-Intel-Video-Key",
-        "Update-Sensors", "Update-Tweaks", "Backup-Value", "Restart-Explorer", "Check-Internet",
-        "New-RoninRestorePoint",
+        "Get-EPP-Value", "Test-BitLocker", "Get-DriveEncryption", "Get-GpuRegistryPath", "Set-AMD-Feature", "Get-Intel-Video-Key", "Get-AutoNotApplicable",
+        "Update-Sensors", "Update-Tweaks", "Backup-Value", "Restart-Explorer",
+        "New-RoninRestorePoint", "Get-RestoreSkipMessage",
         "Save-OriginalState", "Get-OriginalState", "Clear-OriginalState",
         "Get-PowerIndex", "Save-PowerOriginal", "Restore-PowerOriginal", "Save-RegOriginal", "Restore-RegOriginal",
-        "Add-AppliedMark", "Remove-AppliedMark", "Get-AppliedMarks", "Get-UndoneTweaks", "Get-AppliedLedger", "Invoke-ResetCheck",
+        "Add-AppliedMark", "Remove-AppliedMark", "Get-AppliedMarks", "Get-UndoneTweaks", "Get-AppliedLedger", "Get-UndoStep", "Invoke-ResetCheck",
+        "Get-RoninWrites", "Get-PowerDefault", "Test-OtherPlan", "Test-LeaveAlone", "Test-RoninLeft", "Restore-ServiceStart",
         "Test-AppliedMark", "Clear-PartnerMarks", "Invoke-RoninProcess",
         "ConvertFrom-DxSettings", "ConvertTo-DxSettings", "Get-DxUserSetting", "Set-DxUserSetting",
         "Get-ExpiredTweaks", "Invoke-SpecApply", "Invoke-SpecRevert", "Test-Spec",
         "ConvertFrom-WuTime", "Get-WuPauseDaysLeft", "Read-WuPauseExpiry", "Set-WuPause", "Restore-WuPause",
         "Add-RemovedApp", "ConvertFrom-RemovedRecord", "Get-RemovedApps",
-        "ConvertTo-DnsRecord", "ConvertFrom-DnsRecord", "Save-DnsOriginals", "Set-RoninDns", "Restore-RoninDns"
+        "ConvertTo-DnsRecord", "ConvertFrom-DnsRecord", "Save-DnsOriginals", "Get-AdapterDns", "Set-RoninDns", "Restore-RoninDns",
+        # 8.1 Install Apps (--no-upgrade, winget's output in the log) + Debloat removal verdict
+        "Get-WingetLines", "Get-WingetResult", "Read-SharedText", "Invoke-WingetInstall", "Invoke-InstallApps", "Remove-RoninAppx",
+        # 8.1 Hardware tab
+        "Get-HwScanScript", "Invoke-HwCollect", "Format-HwSize", "Format-HwCapacity", "Format-HwAge", "Get-HwShortMaker", "Test-HwJunk",
+        "Get-HwMemRated", "Get-HwMemChannel", "Get-HwSlotName", "Get-HwGpuKind", "Get-HwDriverLabel", "Get-HwMonitorMaker",
+        "Get-HwDiskLetters", "Get-HwRealDisks", "Get-HwPredictEntry", "Test-HwPredicted", "Get-HwDriveAlerts", "New-HwCheck", "ConvertTo-HwReport",
+        "Invoke-DriveHealthCheck", "Invoke-HardwareScan"
     )
     foreach ($funcName in $CoreFunctions) {
         $funcObj = Get-Item -Path "Function:\$funcName" -ErrorAction SilentlyContinue
@@ -307,21 +334,31 @@ Try {
     $WatcherPs.RunspacePool = $runspacePool
     [void]$WatcherPs.AddScript({
         param($SyncHash)
+        try { [System.Threading.Thread]::CurrentThread.CurrentCulture = [Globalization.CultureInfo]::GetCultureInfo('en-US') } catch {}   # 8.1, see 0a
         try { $SyncHash.WatcherThreadId = [System.Threading.Thread]::CurrentThread.ManagedThreadId } catch {}
         try { Write-Diag "BitLocker watcher thread started" "WATCHER" } catch {}
         while ($SyncHash.Running) {
             try {
-                $vol = Get-CimInstance -Namespace "root/cimv2/Security/MicrosoftVolumeEncryption" -ClassName Win32_EncryptableVolume -Filter "DriveLetter='C:'" -ErrorAction SilentlyContinue
+                $enc = Get-DriveEncryption; $vol = $enc.Vol
                 # Share the answer with the audit: HH_Encryption's Check needs exactly this, and the
-                # BitLocker WMI provider costs ~5 s per query. Same rule as the Check: no volume
-                # object = not encrypted = "applied".
-                if ($SyncHash.SlowCheckCache) { $SyncHash.SlowCheckCache['HH_Encryption'] = [bool]((-not $vol) -or ($vol.ProtectionStatus -eq 0)); $SyncHash.BdeSeeded = $true }
+                # BitLocker WMI provider costs ~5 s per query. Same rule as the Check, from the
+                # same helper: $true = decrypted or decrypting, $false = encrypted, $null = Windows didn't say.
+                if ($SyncHash.SlowCheckCache) { $SyncHash.SlowCheckCache['HH_Encryption'] = $enc.Off; $SyncHash.BdeSeeded = $true }
                 if ($vol) {
                     $status = Invoke-CimMethod -InputObject $vol -MethodName GetConversionStatus -ErrorAction SilentlyContinue
-                    if ($status) {
+                    # A failed call can leave zeros behind, and 0 means "decrypted": then keep the last good answer.
+                    if ($status -and $status.ReturnValue -eq 0) {
+                        # Windows reports how much is STILL encrypted. 100% means "safe to restart", so never show it early.
+                        $pct = $null
+                        if ($null -ne $status.EncryptionPercentage) {
+                            $top = if ($status.ConversionStatus -eq 3) { 99 } else { 100 }
+                            $pct = [math]::Max(0, [math]::Min($top, 100 - [long]$status.EncryptionPercentage))
+                        }
+                        $SyncHash.BdePct = $pct
                         $SyncHash.BdeStatus = $status.ConversionStatus
-                        $SyncHash.BdePct = $status.ConversionPercentage
-                        
+                        $busyText = "CRITICAL: DO NOT RESTART - DECRYPTING DRIVE"
+                        if ($null -ne $pct) { $busyText += " [$pct%]" }
+
                         $SyncHash.Window.Dispatcher.Invoke({
                             if ($SyncHash.BdeStatus -eq 3) {
                                 $SyncHash.BdeWarningActive = $true
@@ -331,7 +368,7 @@ Try {
                                 # breaks if the banner XAML is ever reordered)
                                 $tb = $SyncHash.Window.FindName("BannerText")
                                 if ($tb) {
-                                    $tb.Text = "CRITICAL: DO NOT RESTART - DECRYPTING DRIVE [$($SyncHash.BdePct)%]"
+                                    $tb.Text = $busyText
                                     $tb.Foreground = [System.Windows.Media.Brushes]::White
                                 }
                             } elseif ($SyncHash.BdeStatus -eq 0 -and $SyncHash.BdeWarningActive) {
@@ -579,10 +616,12 @@ Try {
             if ($c) { 
                 $c.IsEnabled = $false; 
                 $c.Opacity = 0.5; 
-                # Keep HH_Encryption state so we don't accidentally trigger a false Revert state if disabled
-                if($c -is [System.Windows.Controls.CheckBox] -and $c.Name -ne "HH_Encryption") { $c.IsChecked = $false } 
+                # Back to what the audit found, not unticked (8.1): an unticked box that is really on (WSL, Hyper-V, printing)
+                # was undone by the next Apply once Expert Mode was switched on again.
+                if ($c -is [System.Windows.Controls.CheckBox]) { $st = Get-AuditState $c; if ($null -ne $st) { $c.IsChecked = $st }; $c.Tag = $null }
             }
         }
+        try { Reset-ApplyButtons } catch {}   # a preview or a queued count may have included one of them
         if ($Global:RoninDojo) {
             $Global:RoninDojo.Text = "Standard Mode: Safe optimization profile active."
             $Global:RoninDojo.Foreground = [System.Windows.Media.Brushes]::Gray
@@ -630,7 +669,7 @@ Try {
     # TAB GLOW UI
     function Update-TabUI ($ActiveBtn) {
         if ($window.FindName("SearchBox").Text.Length -gt 0) { return }
-        $Tabs = @("Nav_Auto", "Nav_System", "Nav_Gaming", "Nav_Handheld", "Nav_Privacy", "Nav_Declutter", "Nav_Advanced", "Nav_Maint")
+        $Tabs = @("Nav_Auto", "Nav_System", "Nav_Gaming", "Nav_Handheld", "Nav_Privacy", "Nav_Declutter", "Nav_Advanced", "Nav_Maint", "Nav_Hardware")
         foreach ($t in $Tabs) {
             $btn = $window.FindName($t)
             if ($btn) {
@@ -643,6 +682,7 @@ Try {
                 foreach ($part in 'AccentBar', 'ActiveBg') { $p = $btn.Template.FindName($part, $btn); if ($p) { $p.Visibility = if ($on) { "Visible" } else { "Collapsed" } } }
                 $idx = $btn.Template.FindName("Idx", $btn); if ($idx) { $idx.Foreground = if ($on) { $window.FindResource("Accent") } else { $script:BrushIdx } }
                 $cnt = $btn.Template.FindName("Count", $btn); if ($cnt) { $cnt.Foreground = if ($on) { [System.Windows.Media.Brushes]::White } else { $script:BrushMuted } }
+                if ($cnt -and $btn.Name -eq 'Nav_Hardware' -and $SyncHash.HwReport -and $SyncHash.HwReport.Alerts) { $cnt.Foreground = $script:BrushAccent }   # 8.1
             }
         }
     }
@@ -680,7 +720,7 @@ Try {
             $script:SearchSaved.Clear()
             foreach ($nb in $SearchMap.Values) { $b = $window.FindName($nb); if ($b) { $b.Opacity = 1.0; $b.Effect = $null } }
             $currTab = $window.FindName("MainTabs").SelectedItem
-            if ($currTab) { $currBtnName = $SearchMap[$currTab.Name]; if ($currBtnName) { Update-TabUI ($window.FindName($currBtnName)) } }
+            if ($currTab) { $currBtnName = $SearchMap[$currTab.Name]; if (-not $currBtnName -and $currTab.Name -eq 'Tab_Hardware') { $currBtnName = 'Nav_Hardware' }; if ($currBtnName) { Update-TabUI ($window.FindName($currBtnName)) } }
             return
         }
 
@@ -779,6 +819,8 @@ Try {
     $window.FindName("Nav_Maint").Add_Click({ $window.FindName("MainTabs").SelectedIndex = 6; Update-TabUI $this })
     # 8.0: Declutter is the LAST TabItem (index 7) so every existing index above stays valid.
     $window.FindName("Nav_Declutter").Add_Click({ $window.FindName("MainTabs").SelectedIndex = 7; Update-TabUI $this })
+    # 8.1: Hardware is the LAST TabItem (index 8), after Declutter, for the same reason.
+    $window.FindName("Nav_Hardware").Add_Click({ $window.FindName("MainTabs").SelectedIndex = 8; Update-TabUI $this })
 
     # (Tab-change handling lives in the 7.6 block: one SelectedIndex listener, see Register-TabChange.)
 
@@ -808,8 +850,8 @@ Try {
 
             # 7.6: start tab. "smart" = the old fixed behaviour (Handheld on handhelds, else Auto Optimize).
             try {
-                $tabOrder = @('Tab_Auto','Tab_System','Tab_Gaming','Tab_Handheld','Tab_Privacy','Tab_Advanced','Tab_Maint','Tab_Declutter')
-                $navFor = @{ Tab_Auto='Nav_Auto'; Tab_System='Nav_System'; Tab_Gaming='Nav_Gaming'; Tab_Handheld='Nav_Handheld'; Tab_Privacy='Nav_Privacy'; Tab_Advanced='Nav_Advanced'; Tab_Maint='Nav_Maint'; Tab_Declutter='Nav_Declutter' }
+                $tabOrder = @('Tab_Auto','Tab_System','Tab_Gaming','Tab_Handheld','Tab_Privacy','Tab_Advanced','Tab_Maint','Tab_Declutter','Tab_Hardware')
+                $navFor = @{ Tab_Auto='Nav_Auto'; Tab_System='Nav_System'; Tab_Gaming='Nav_Gaming'; Tab_Handheld='Nav_Handheld'; Tab_Privacy='Nav_Privacy'; Tab_Advanced='Nav_Advanced'; Tab_Maint='Nav_Maint'; Tab_Declutter='Nav_Declutter'; Tab_Hardware='Nav_Hardware' }
                 $smart = if ($SyncHash.IsHandheld) { 'Tab_Handheld' } else { 'Tab_Auto' }
                 $start = switch ($script:Settings.StartTab) {
                     'smart' { $smart }
@@ -844,28 +886,22 @@ Try {
                     $isNvidia = $gpuObj.Name -match "NVIDIA"
                     
                     $secAMD = $window.FindName("Section_AMD"); $secIntel = $window.FindName("Section_Intel")
-                    $autoVari = $window.FindName("Auto_VariBright"); $autoDPST = $window.FindName("Auto_DPST")
+                    # (The Auto Optimize rows for these cards are shown or hidden by the audit: Get-AutoNotApplicable.)
                     $nvFlip = $window.FindName("Game_NvidiaFlipMode") 
                     $intMod = $window.FindName("Game_InterruptModeration")
 
                     if ($isIntel) {
                         if ($secAMD) { $secAMD.IsEnabled = $false; $secAMD.Opacity = 0.3 }
                         if ($secIntel) { $secIntel.Visibility = "Visible" }
-                        if ($autoVari) { $autoVari.Visibility = "Collapsed"; $autoVari.IsChecked = $false }
-                        if ($autoDPST) { $autoDPST.Visibility = "Visible"; $autoDPST.IsChecked = $true }
                         if ($nvFlip) { $nvFlip.IsEnabled = $false; $nvFlip.Opacity = 0.3; $nvFlip.IsChecked = $false }
                         if ($intMod) { $intMod.IsEnabled = $false; $intMod.Opacity = 0.5; $intMod.IsChecked = $false; $intMod.ToolTip = "LOCKED: Incompatible with Intel Drivers." }
                     } elseif ($isNvidia) {
                         if ($secAMD) { $secAMD.IsEnabled = $false; $secAMD.Opacity = 0.3 }
                         if ($secIntel) { $secIntel.Visibility = "Collapsed" }
-                        if ($autoVari) { $autoVari.Visibility = "Visible" } 
-                        if ($autoDPST) { $autoDPST.Visibility = "Collapsed"; $autoDPST.IsChecked = $false }
                         if ($nvFlip) { $nvFlip.IsEnabled = $true; $nvFlip.Opacity = 1.0 }
                     } else {
                         if ($secAMD) { $secAMD.IsEnabled = $true; $secAMD.Opacity = 1.0 }
                         if ($secIntel) { $secIntel.Visibility = "Collapsed" }
-                        if ($autoVari) { $autoVari.Visibility = "Visible" }
-                        if ($autoDPST) { $autoDPST.Visibility = "Collapsed"; $autoDPST.IsChecked = $false }
                         if ($nvFlip) { $nvFlip.IsEnabled = $false; $nvFlip.Opacity = 0.3; $nvFlip.IsChecked = $false }
                     }
                 }
@@ -877,10 +913,10 @@ Try {
     # closes Ronin -- a reboot/shutdown before 100% triggers a BitLocker recovery screen.
     $window.Add_Closing({
         if ($SyncHash.BdeStatus -eq 3) {
-            $pct = if ($null -ne $SyncHash.BdePct) { "$($SyncHash.BdePct)%" } else { "in progress" }
+            $pct = if ($null -ne $SyncHash.BdePct) { "$($SyncHash.BdePct)% done" } else { "in progress" }
             # Owned WPF box (invariant 2): an ownerless WinForms box can open BEHIND the window.
             $r = [System.Windows.MessageBox]::Show($window,
-                "BitLocker is still DECRYPTING your drive ($pct done).`n`nClosing Ronin is OK, but DO NOT restart or shut down the PC until Windows reports decryption is 100% complete (Control Panel -> BitLocker Drive Encryption), or you may hit a BitLocker recovery screen.`n`nClose Ronin anyway?",
+                "BitLocker is still DECRYPTING your drive ($pct).`n`nClosing Ronin is OK, but DO NOT restart or shut down the PC until Windows reports decryption is 100% complete (Control Panel -> BitLocker Drive Encryption), or you may hit a BitLocker recovery screen.`n`nClose Ronin anyway?",
                 "Decryption In Progress",
                 [System.Windows.MessageBoxButton]::YesNo,
                 [System.Windows.MessageBoxImage]::Warning)
@@ -916,15 +952,31 @@ Try {
         }
     }
 
+    # 8.1: Apply sends only what the user CHANGED: switches that differ from the last audit. Every box used to be sent
+    # (ticked = Apply, unticked = Revert), so something switched on in Windows since the audit was undone by the next Apply
+    # on that tab. No audit result: only a tick counts as a change.
+    function Test-ChangedSinceAudit ($Ctl, $Key, $Status) {
+        $has = [bool]($Status -and $Status.ContainsKey($Key))
+        if ($Ctl -is [System.Windows.Controls.ComboBox]) { return ($Ctl.SelectedIndex -ge 0 -and (-not $has -or "$($Status[$Key])" -ne "$($Ctl.SelectedIndex)")) }
+        $on = ($has -and ("$($Status[$Key])" -eq 'True' -or "$($Status[$Key])" -eq '1'))
+        return ([bool]$Ctl.IsChecked -ne $on)
+    }
+
     function Get-Tasks ($Prefix) {
         $list = [System.Collections.ArrayList]::new()
         $allControls = Find-Controls-Logical $window | Where-Object { $_.Name -and $_.Name.StartsWith($Prefix) }
         foreach ($c in $allControls) {
-            if ($c.IsEnabled) {
+            if ($c.IsEnabled -and (Test-ChangedSinceAudit $c $c.Name $SyncHash.StatusCache)) {
                 if ($c -is [System.Windows.Controls.CheckBox]) { [void]$list.Add([PSCustomObject]@{Key=$c.Name; Action=if($c.IsChecked){"Apply"}else{"Revert"}}) }
                 if ($c -is [System.Windows.Controls.ComboBox]) { [void]$list.Add([PSCustomObject]@{Key=$c.Name; Action="Apply"; Value=$c.SelectedIndex}) }
             }
         }
+        # Unticking "Updates Off" can bring back the Pause it replaced. That box is unticked and unchanged, so it isn't in the
+        # list by itself: undo it as well, or updates stay paused. The engine skips it when there was no Pause underneath.
+        # Here and not in Resolve-WuConflicts: Reset All uses that too, and must only undo what is on record.
+        $offUndo = $false; $hasPause = $false
+        foreach ($t in $list) { if ($t.Key -eq 'Dcl_WU_Off' -and $t.Action -eq 'Revert') { $offUndo = $true }; if ($t.Key -eq 'Dcl_WU_Pause') { $hasPause = $true } }
+        if ($offUndo -and -not $hasPause) { [void]$list.Add([PSCustomObject]@{ Key = 'Dcl_WU_Pause'; Action = 'Revert' }) }
         Resolve-TwinTasks $list $SyncHash.StatusCache
         return ,$list
     }
@@ -960,7 +1012,7 @@ Try {
             }
         } catch { $s['_LoadError'] = $_.Exception.Message }
         if ($s.ExplorerRestart -notin @('auto','ask')) { $s.ExplorerRestart = 'auto' }
-        if ($s.StartTab -notin @('smart','last','Tab_Auto','Tab_System','Tab_Gaming','Tab_Handheld','Tab_Privacy','Tab_Advanced','Tab_Maint','Tab_Declutter')) { $s.StartTab = 'smart' }
+        if ($s.StartTab -notin @('smart','last','Tab_Auto','Tab_System','Tab_Gaming','Tab_Handheld','Tab_Privacy','Tab_Advanced','Tab_Maint','Tab_Declutter','Tab_Hardware')) { $s.StartTab = 'smart' }
         return $s
     }
 
@@ -1012,15 +1064,12 @@ Try {
         return @{ Change = $change.ToArray(); Same = $same; Reboot = $reboot }
     }
 
-    # Builds the "Reset All" revert batch. Pure function of its inputs (unit-tested):
-    #   $Applied = names from the applied ledger (Get-AppliedMarks) - tweaks Ronin changed here.
-    #   $Status  = last audit results (key -> Check result) from $SyncHash.StatusCache.
-    # 1) every ledger entry that has a Revert;
-    # 2) LEGACY fallback for PCs tweaked by Ronin before the ledger existed: tweaks the audit shows as
-    #    applied, EXCEPT UserState=$true ones - settings a person (or Windows itself) commonly sets, where
-    #    "applied" proves nothing about Ronin (WSL, Hyper-V, dark mode, Game Mode...).
-    #    Combo tweaks (int status) are skipped: there is no "off" to revert them to without a record.
-    function Get-ResetAllBatch ($Applied, $Status) {
+    # Builds the "Reset All" revert batch: every tweak Ronin has ON RECORD (the applied ledger), nothing else. Pure.
+    # Until 8.1 it also added every ordinary tweak the audit read as on, for PCs tweaked before the ledger (7.5). It
+    # couldn't tell those from the user's own or another tool's: on the dev PC 7 recorded became 63 undone, Memory
+    # Integrity forced on included. Recorded tweaks that read off stay in the batch: the engine re-checks and skips
+    # them, and undoing "Turn Updates Off" can bring back a recorded Pause that must be undone after it.
+    function Get-ResetAllBatch ($Applied) {
         $list = [System.Collections.ArrayList]::new()
         $seen = @{}
         foreach ($k in @($Applied)) {
@@ -1028,18 +1077,33 @@ Try {
                 [void]$list.Add([PSCustomObject]@{ Key = $k; Action = "Revert" }); $seen[$k] = $true
             }
         }
+        return ,$list
+    }
+
+    # Ordinary tweaks that read as on but aren't on record (set before 7.5, by another tool, or by hand). Reset All
+    # leaves them alone and says so. UserState tweaks aren't counted: those are normal personal settings. Pure.
+    function Get-UnrecordedOn ($Applied, $Status) {
+        $out = @()
         if ($Status) {
             foreach ($k in @($Status.Keys)) {
-                if ($seen.ContainsKey($k) -or -not $RoninDB.ContainsKey($k)) { continue }
-                $e = $RoninDB[$k]
-                if (-not $e.Revert -or $e.UserState) { continue }
-                $v = $Status[$k]
-                if (($v -is [bool] -and $v) -or "$v" -eq "True") {
-                    [void]$list.Add([PSCustomObject]@{ Key = $k; Action = "Revert" }); $seen[$k] = $true
-                }
+                if (@($Applied) -contains $k -or -not $RoninDB.ContainsKey($k)) { continue }
+                if (-not $RoninDB[$k].Revert -or $RoninDB[$k].UserState) { continue }
+                if ("$($Status[$k])" -eq "True") { $out += $k }
             }
         }
-        return ,$list
+        return ,$out
+    }
+
+    # The confirmation's words. $Labels = what the user will see named; $Unrecorded = how many are left alone. Pure.
+    function Get-ResetAllText ([string[]]$Labels, [int]$Unrecorded) {
+        $n = @($Labels).Count
+        $left = if ($Unrecorded -eq 1) { "1 other tweak is on, but Ronin has no record of setting it, so it is left alone. To turn it off, untick it on its own tab." }
+                elseif ($Unrecorded -gt 1) { "$Unrecorded other tweaks are on, but Ronin has no record of setting them, so they are left alone. To turn one off, untick it on its own tab." } else { "" }
+        if ($n -eq 0) { return ("Nothing to undo: Ronin has no changes recorded on this PC." + $(if ($left) { "`n`n$left" })) }
+        $show = @($Labels | Select-Object -First 12); $t = if ($n -eq 1) { "Undo the 1 change Ronin has on record?" } else { "Undo the $n changes Ronin has on record?" }
+        $t += "`n`n  - " + ($show -join "`n  - "); if ($n -gt 12) { $t += "`n  ...and $($n - 12) more (all listed in the log)" }
+        if ($left) { $t += "`n`n$left" }
+        return $t + "`n`nNot included: DNS (use AUTO on the Advanced tab), Startup Apps and removed apps."
     }
 
     # --- SINGLE JOB-SUBMISSION CHOKE POINT ---
@@ -1073,6 +1137,30 @@ Try {
         }
         if ($isBatch) { Confirm-RiskyTasks $Job }
         $SyncHash.JobQueue.Enqueue($Job)
+        try { if ($SyncHash.JobWake) { [void]$SyncHash.JobWake.Set() } } catch {}
+        # 8.1: the engine runs one job at a time. Behind a long one (an install, Reclaim Space) the greyed-out page would
+        # otherwise look stuck - say what it's waiting for.
+        if ($curJob -and $curJob -ne 'idle') {
+            $what = switch -Wildcard ($curJob) {
+                'BATCH*' { 'the changes already running' } 'WINGET_INSTALL' { 'Install Apps' } 'MAINT_RECLAIM' { 'Reclaim Space' }
+                'HW_SCAN' { 'the hardware scan' } 'INIT' { 'the startup check' } 'AUDIT_SYSTEM' { 'the system audit' }
+                'DEBLOAT_*' { 'the Debloat Center' } default { 'the current task' } }
+            try { Log "Queued: starts when $what finishes." } catch {}
+        }
+        # 8.1 tester: "after you click it a second time, it shows the button as clickable for about half a second
+        # before it starts working". The tabs greyed out only when the ENGINE picked the batch up. Now they grey
+        # out here, on the click. Only for a batch the engine will run (it re-enables the tabs after its audit, or
+        # RECOVER_UI does after an engine error) - an empty one (e.g. BitLocker declined) is skipped there.
+        if ($isBatch) {
+            $first = $null; foreach ($x in $Job) { $first = $x; break }
+            if ($first -is [PSCustomObject] -or $first -is [System.Collections.Hashtable] -or $first -is [System.Collections.DictionaryEntry]) { Lock-BatchUi }
+        }
+    }
+
+    # Grey the tabs + show the (empty) progress bar now; the engine fills the bar as the batch runs.
+    function Lock-BatchUi {
+        $t = $window.FindName("MainTabs"); if ($t) { $t.IsEnabled = $false; $t.Opacity = 0.5 }
+        if ($SyncHash.ProgBar) { $SyncHash.ProgBar.Value = 0; $SyncHash.ProgBar.Visibility = "Visible" }
     }
 
     # Confirmations for destructive tweaks happen HERE, on the UI thread, before the job is queued -
@@ -1116,6 +1204,7 @@ Try {
         $controls = Find-Controls-Logical ($window.FindName("Tab_Auto"))   # assign, never pipe a function's array
         foreach ($c in @($controls)) {
             if ($c -is [System.Windows.Controls.CheckBox] -and $c.Name -and $byBox.ContainsKey($c.Name)) {
+                if ($c.Visibility -ne 'Visible' -or -not (Test-ChangedSinceAudit $c $byBox[$c.Name] $SyncHash.StatusCache)) { continue }
                 $action = if ($c.IsChecked) { "Apply" } else { "Revert" }
                 [void]$j.Add([PSCustomObject]@{ Key = $byBox[$c.Name]; Action = $action })
             }
@@ -1123,6 +1212,7 @@ Try {
         return ,$j
     }
     $window.FindName("Btn_RunAuto").Add_Click({ Invoke-ApplyButton $this (Get-AutoTasks) })
+    $window.FindName("Btn_LoadRec").Add_Click({ Invoke-UiSafe 'Btn_LoadRec Click' { Invoke-LoadRecommended } })
 
     # --- BUG REPORT BUNDLER ---
     # Collects every Ronin log into ONE zip on the Desktop so a user can attach it to a report.
@@ -1130,10 +1220,57 @@ Try {
     # helpers, no Dispatcher round-trip. The whole point is that it still works when the engine
     # is dead or deadlocked, which is exactly when someone needs to send logs.
     # Nothing is uploaded - the file is written locally and left for the user to send.
-    function New-RoninBugReport {
-        $srcDir = "$env:ProgramData\Ronin"
+    #
+    # 8.0.1: the zip must not carry who you are. Ronin_CrashLog.txt is a PowerShell transcript: every session header
+    # has "Username: PC\name", "Machine: PC (...)" and the launch path C:\Users\<name>\... The first Claw report had
+    # them 15 times - including the PC's OLD name from before a rename - while the README says to attach the zip to
+    # a public GitHub Issue. So transcript header lines and profile paths are blanked by SHAPE (any old name goes
+    # too), and today's user / PC / domain names as whole words anywhere. Generic names (User, Admin...) are not
+    # replaced in free text: "User" would eat the [USER] tags triage reads. The logs on disk stay complete.
+    function Protect-ReportText ([string]$Text, [string[]]$Users, [string[]]$Pcs) {
+        if (-not $Text) { return '' }
+        # 8.1: CultureInvariant - with only IgnoreCase, Turkish Windows treats I and i as different letters ("TIM" kept for "Tim").
+        $ic  = [Text.RegularExpressions.RegexOptions]::IgnoreCase -bor [Text.RegularExpressions.RegexOptions]::CultureInvariant
+        $icm = $ic -bor [Text.RegularExpressions.RegexOptions]::Multiline
+        $t = [regex]::Replace($Text, '^((?:RunAs )?User(?:name)?[ \t]*:)[^\r\n]*', '$1 <user>', $icm)
+        $t = [regex]::Replace($t, '^(Machine[ \t]*:[ \t]*)[^\s(]+', '$1<pc>', $icm)
+        # Profile folder, in plain, JSON-escaped (\\) and forward-slash paths, on any drive. A folder name may hold spaces.
+        $t = [regex]::Replace($t, '(?<=\b[A-Z]:(?:\\{1,2}|/)Users(?:\\{1,2}|/))[^\\/:*?"<>|\r\n]+', '<user>', $ic)
+        $t = [regex]::Replace($t, '[A-Z0-9._%+-]+@[A-Z0-9-]+(?:\.[A-Z0-9-]+)*\.[A-Z]{2,}', '<email>', $ic)
+        $generic = @('user', 'users', 'admin', 'administrator', 'owner', 'guest', 'default', 'public', 'pc', 'desktop',
+                     'laptop', 'home', 'windows', 'gaming', 'ronin', 'system', 'local', 'test', 'dev', 'engine', 'info')
+        foreach ($set in @(@{ N = $Users; To = '<user>' }, @{ N = $Pcs; To = '<pc>' })) {
+            foreach ($n in @($set.N)) {
+                $n = "$n".Trim()
+                if ($n.Length -lt 3 -or $generic -contains $n.ToLowerInvariant()) { continue }
+                $t = [regex]::Replace($t, '(?<![\w])' + [regex]::Escape($n) + '(?![\w])', $set.To, $ic)
+            }
+        }
+        return $t
+    }
+
+    # The logs are written in three encodings (Add-Content / Set-Content = ANSI in PS 5.1, the transcript = UTF-8 with
+    # a BOM, AppendAllText / settings = UTF-8). Decode each correctly, or a non-ASCII name (Jose with an accent) slips past the
+    # redaction as "Jos?". BOM first; else strict UTF-8; else ANSI.
+    function ConvertFrom-ReportBytes ([byte[]]$Bytes, [int]$Offset = 0, [int]$Count = -1) {
+        if ($null -eq $Bytes) { return '' }
+        if ($Count -lt 0) { $Count = $Bytes.Length - $Offset }
+        if ($Count -le 0) { return '' }
+        if ($Count -ge 3 -and $Bytes[$Offset] -eq 0xEF -and $Bytes[$Offset + 1] -eq 0xBB -and $Bytes[$Offset + 2] -eq 0xBF) {
+            return [Text.Encoding]::UTF8.GetString($Bytes, $Offset + 3, $Count - 3)
+        }
+        if ($Count -ge 2 -and $Bytes[$Offset] -eq 0xFF -and $Bytes[$Offset + 1] -eq 0xFE) { return [Text.Encoding]::Unicode.GetString($Bytes, $Offset + 2, $Count - 2) }
+        if ($Count -ge 2 -and $Bytes[$Offset] -eq 0xFE -and $Bytes[$Offset + 1] -eq 0xFF) { return [Text.Encoding]::BigEndianUnicode.GetString($Bytes, $Offset + 2, $Count - 2) }
+        try { return (New-Object Text.UTF8Encoding($false, $true)).GetString($Bytes, $Offset, $Count) }
+        catch { return [Text.Encoding]::Default.GetString($Bytes, $Offset, $Count) }
+    }
+
+    function New-RoninBugReport ($SrcDir = "$env:ProgramData\Ronin", $DestDir = [Environment]::GetFolderPath('Desktop')) {
+        $srcDir = $SrcDir
         $stamp  = Get-Date -Format "yyyyMMdd-HHmmss"
-        $dest   = Join-Path ([Environment]::GetFolderPath('Desktop')) "Ronin_BugReport_$stamp.zip"
+        $dest   = Join-Path $DestDir "Ronin_BugReport_$stamp.zip"
+        $users  = @($env:USERNAME, $(try { Split-Path $env:USERPROFILE -Leaf } catch { '' }))
+        $pcs    = @($env:COMPUTERNAME, $env:USERDOMAIN)
         # These entry names must land at the ZIP ROOT exactly as spelled - ronin-triage matches
         # them by name. Ronin_UI_Errors.txt in particular used to be written and then collected
         # by nothing, so WPF crashes left their evidence behind.
@@ -1155,13 +1292,34 @@ Try {
                 # Copy-Item) fails with "the process cannot access the file".
                 $fs = New-Object System.IO.FileStream($p, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
                 try {
-                    if ($fs.Length -gt $maxBytes) { $fs.Position = $fs.Length - $maxBytes; $truncated += $name }
-                    $entry = $zip.CreateEntry($name)
-                    $es = $entry.Open()
-                    try { $fs.CopyTo($es) } finally { $es.Dispose() }
-                    $included += $name
+                    $len = $fs.Length; $start = 0
+                    if ($len -gt $maxBytes) { $start = $len - $maxBytes; $truncated += $name }
+                    $fs.Position = $start
+                    $buf = New-Object byte[] ([int]($len - $start)); $got = 0
+                    while ($got -lt $buf.Length) { $n = $fs.Read($buf, $got, $buf.Length - $got); if ($n -le 0) { break }; $got += $n }
                 } finally { $fs.Dispose() }
+                # A cut tail starts at the next line: LF is one byte in every encoding Ronin writes and never part of a
+                # UTF-8 sequence, so the decoder never sees half a character (which would make it fall back to ANSI).
+                $off = 0
+                if ($start -gt 0) { $nl = [Array]::IndexOf($buf, [byte]10, 0, $got); if ($nl -ge 0) { $off = $nl + 1 } }
+                $text = Protect-ReportText (ConvertFrom-ReportBytes $buf $off ($got - $off)) $users $pcs
+                $entry = $zip.CreateEntry($name)
+                $es = $entry.Open()
+                try {
+                    $sw = New-Object System.IO.StreamWriter($es, (New-Object System.Text.UTF8Encoding($false)))
+                    try { $sw.Write($text) } finally { $sw.Dispose() }
+                } finally { $es.Dispose() }
+                $included += $name
             }
+
+            # 8.1: the last Hardware-tab scan (the COPY SPECS text: no serials, no PC name), redacted like the logs.
+            try {
+                if ($SyncHash.HwReport -and $SyncHash.HwReport.SpecsText) {
+                    $he = $zip.CreateEntry("Hardware.txt"); $hs2 = $he.Open()
+                    try { $hw = New-Object System.IO.StreamWriter($hs2, (New-Object System.Text.UTF8Encoding($false))); try { $hw.Write((Protect-ReportText "$($SyncHash.HwReport.SpecsText)" $users $pcs)) } finally { $hw.Dispose() } } finally { $hs2.Dispose() }
+                    $included += "Hardware.txt"
+                }
+            } catch {}
 
             # Header entry: identifies the bundle even when every log happens to be empty.
             $beat = "unknown"; $op = "unknown"
@@ -1186,6 +1344,9 @@ Try {
                 "Missing   : $(if($missing){$missing -join ', '}else{'none'})",
                 "Truncated : $(if($truncated){"$($truncated -join ', ') (kept the most recent 5 MB of each)"}else{'none'})",
                 "",
+                "Your Windows username and PC name were replaced with <user> / <pc> (and any",
+                "email address with <email>) in every file above. The logs on your PC are unchanged.",
+                "",
                 "Nothing here was uploaded anywhere. Attach this zip to your bug report."
             )
             $hdr = $zip.CreateEntry("BugReport.txt")
@@ -1208,7 +1369,7 @@ Try {
             try { Log "Bug report saved: $path ($sizeKb KB)" } catch {}
             # /select, needs the path as one token; Start-Process splits on spaces otherwise.
             try { Start-Process "explorer.exe" -ArgumentList "/select,`"$path`"" } catch {}
-            [System.Windows.MessageBox]::Show($window, "Bug report saved to your Desktop:`n`n$(Split-Path $path -Leaf)  ($sizeKb KB)`n`nNothing was uploaded. Attach this file to your bug report.", "Project Ronin - Bug Report") | Out-Null
+            [System.Windows.MessageBox]::Show($window, "Bug report saved to your Desktop:`n`n$(Split-Path $path -Leaf)  ($sizeKb KB)`n`nYour Windows username and PC name were removed from it, and nothing was uploaded. Attach this file to your bug report.", "Project Ronin - Bug Report") | Out-Null
         } catch {
             try { Write-Diag "Bug report failed: $($_.Exception.Message)" "ERROR" } catch {}
             [System.Windows.MessageBox]::Show($window, "Could not save the bug report:`n`n$($_.Exception.Message)`n`nYou can still zip C:\ProgramData\Ronin by hand.", "Project Ronin - Bug Report") | Out-Null
@@ -1276,13 +1437,14 @@ Try {
             $btnName = switch ($SyncHash.ActiveTab) {
                 "Tab_Auto" { "Nav_Auto" }; "Tab_System" { "Nav_System" }; "Tab_Gaming" { "Nav_Gaming" }
                 "Tab_Handheld" { "Nav_Handheld" }; "Tab_Privacy" { "Nav_Privacy" }; "Tab_Advanced" { "Nav_Advanced" }
-                "Tab_Maint" { "Nav_Maint" }; "Tab_Declutter" { "Nav_Declutter" }
+                "Tab_Maint" { "Nav_Maint" }; "Tab_Declutter" { "Nav_Declutter" }; "Tab_Hardware" { "Nav_Hardware" }
             }
             if ($btnName) { Update-TabUI ($window.FindName($btnName)) }
         }
         if ($script:ApplyOriginal -and $script:ApplyOriginal.Count) { Reset-ApplyButtons }   # a preview belongs to its tab
         if ($sel.Name -eq "Tab_Maint") { Update-ChangesList }
         if ($sel.Name -eq "Tab_Declutter") { Update-WuStatus; $script:LastWuLedgerSeen = $SyncHash.LedgerVersion }
+        if ($sel.Name -eq "Tab_Hardware") { Enter-HardwareTab }   # 8.1: the first visit scans (engine job HW_SCAN)
         $script:Settings.LastTab = $sel.Name; Save-CurrentSettings
         [System.GC]::Collect()
     } }
@@ -1299,7 +1461,7 @@ Try {
         $script:ApplyDisarmTimer.Stop()
         foreach ($n in @($script:ApplyOriginal.Keys)) {
             $b = $window.FindName($n)
-            if ($b) { $b.Content = $script:ApplyOriginal[$n].Content; $b.Background = $script:ApplyOriginal[$n].Background; $b.Tag = $null }
+            if ($b) { $b.Content = $script:ApplyOriginal[$n].Content; if ($script:ApplyOriginal[$n].Background) { $b.Background = $script:ApplyOriginal[$n].Background }; $b.Tag = $null }
         }
         $script:ApplyOriginal.Clear()
         try { Update-TabCounts } catch {}   # 8.0: the restored label may be a stale "APPLY N CHANGES"
@@ -1313,7 +1475,8 @@ Try {
     }
 
     function Invoke-ApplyButton ($Btn, $Batch) { Invoke-UiSafe 'Invoke-ApplyButton' {
-        if (-not $script:Settings.PreviewBeforeApply) { Submit-RoninJob $Batch; return }
+        # (An empty batch is normal since 8.1 - nothing was changed - and falls through to NOTHING TO CHANGE.)
+        if (-not $script:Settings.PreviewBeforeApply -and @($Batch).Count) { Submit-RoninJob $Batch; return }
         $sig = Get-BatchSignature $Batch
         if ($Btn.Tag -eq 'ARMED') {
             if ($script:ApplyOriginal.ContainsKey($Btn.Name) -and $script:ApplyOriginal[$Btn.Name].Sig -eq $sig) {
@@ -1327,7 +1490,7 @@ Try {
         $script:ApplyOriginal[$Btn.Name] = @{ Content = $Btn.Content; Background = $Btn.Background; Sig = $sig }
         if ($p.Change.Count -eq 0) {
             $Btn.Content = "NOTHING TO CHANGE"; $Btn.Tag = 'FLASH'
-            Log "Preview: nothing to change - all $($p.Same) setting(s) on this tab are already how you've set them."
+            Log "Preview: nothing to change - every switch on this tab is already how you've set it."
             $script:ApplyDisarmTimer.Interval = [TimeSpan]::FromSeconds(2); $script:ApplyDisarmTimer.Start()
             return
         }
@@ -1343,7 +1506,7 @@ Try {
         # Amber already says "pending"; the queued stripes would run into the label on the 250 px Gaming button.
         try { [void]$Btn.ApplyTemplate(); $hz = $Btn.Template.FindName("Hazard", $Btn); if ($hz) { $hz.Visibility = "Collapsed" } } catch {}
         $rb = if ($p.Reboot -gt 0) { ", $($p.Reboot) need a reboot" } else { "" }
-        Log "Preview: $n will change, $($p.Same) already set$rb. Click again to confirm (the amber button): $($p.Change -join ', ')"
+        Log "Preview: $n will change$rb. Click again to confirm (the amber button): $($p.Change -join ', ')"
     } }
 
     # (No checkbox/combo listeners for disarming: they sat in the startup audit's path and cost ~265 ms
@@ -1486,18 +1649,29 @@ Try {
             $when.Text = $row.When
             $when.Foreground = [System.Windows.Media.Brushes]::Gray; $when.FontFamily = "Consolas"; $when.FontSize = 11
             $when.VerticalAlignment = "Center"; $when.Margin = [System.Windows.Thickness]::new(10, 0, 10, 0)
-            [System.Windows.Controls.Grid]::SetColumn($when, 1)
+            $undoTip = "Undo this change"; $whenCell = $when
+            if ($row.Unfinished) {
+                # Only part of an undo (or of an Apply) went through. Under the date, not beside it: the card is narrow.
+                $undoTip = "Some settings of this tweak may still be changed. Click UNDO to put back whatever is left and finish the job."
+                $note = New-Object System.Windows.Controls.TextBlock
+                $note.Text = "undo not finished"; $note.ToolTip = $undoTip
+                $note.Foreground = $script:BrushAmber; $note.FontFamily = "Consolas"; $note.FontSize = 10
+                $note.Margin = $when.Margin
+                $whenCell = New-Object System.Windows.Controls.StackPanel
+                [void]$whenCell.Children.Add($when); [void]$whenCell.Children.Add($note)
+            }
+            [System.Windows.Controls.Grid]::SetColumn($whenCell, 1)
             $undo = New-Object System.Windows.Controls.Button
             $undo.Content = "UNDO"; $undo.FontFamily = "Consolas"; $undo.FontSize = 11; $undo.FontWeight = "Bold"
             $undo.Padding = [System.Windows.Thickness]::new(10, 2, 10, 2)
             $undo.Background = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromRgb(37, 37, 38))
             $undo.Foreground = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromRgb(255, 153, 153))
-            $undo.ToolTip = "Undo this change"
+            $undo.ToolTip = $undoTip
             [System.Windows.Controls.Grid]::SetColumn($undo, 2)
             # The row's tweak key travels on the button itself; one shared handler reads it.
             $undo.Tag = $row.Key
             $undo.Add_Click($script:UndoRowHandler)
-            [void]$g.Children.Add($name); [void]$g.Children.Add($when); [void]$g.Children.Add($undo)
+            [void]$g.Children.Add($name); [void]$g.Children.Add($whenCell); [void]$g.Children.Add($undo)
             [void]$pnl.Children.Add($g)
         }
         # 8.0: removal record rows - grey, no UNDO (Ronin can't reinstall; the tooltip says how to).
@@ -1656,7 +1830,8 @@ Try {
         $applied = [int]$d.Applied; $reverted = [int]$d.Reverted; $skipped = [int]$d.Skipped; $failed = [int]$d.Failed
         # 8.0 Black Ice (was 7.x cyan/Consolas): the main header in miniature - red slash, condensed title - and the
         # header's KPI tiles for the counts. A tile at 0 goes quiet (muted value, idle bar), like ACTIVE/QUEUED/REBOOT.
-        $hdr      = if ($failed -gt 0) { 'ATTENTION NEEDED' } else { 'BATCH COMPLETE' }
+        $manual = @(); foreach ($k in @($d.ManualKeys)) { if ($k -and $manual -notcontains $k) { $manual += [string]$k } }
+        $hdr      = if ($failed -gt 0) { 'ATTENTION NEEDED' } elseif ($manual.Count) { 'FINISH BY HAND' } else { 'BATCH COMPLETE' }
         $tiles = ''
         $spec = @(@('APPLIED', $applied, '#7FD9A0'), @('REVERTED', $reverted, '#F4F6F8'), @('ALREADY SET', $skipped, '#C9D0D7'), @('FAILED', $failed, '#FF5A63'))
         for ($i = 0; $i -lt $spec.Count; $i++) {
@@ -1672,11 +1847,27 @@ Try {
             # 8.0: the label the user clicked, with the internal key kept for bug reports ("Priv_Widgets" alone meant nothing).
             $bullets = @(); foreach ($k in $uniq) { $c = $window.FindName([string]$k); $lbl = if ($c -and $c.Content -is [string]) { "$($c.Content)  ($k)" } else { [string]$k }; $bullets += "&#8226;  $([System.Security.SecurityElement]::Escape($lbl))" }
             $items = $bullets -join '&#10;'
-            $failBlock = "<Border Background=`"#0B0D11`" BorderBrush=`"#3A1A1E`" BorderThickness=`"1`" CornerRadius=`"2`" Margin=`"0,14,0,0`" Padding=`"12`"><StackPanel><TextBlock Text=`"NEEDS ATTENTION`" Foreground=`"#FF2E3A`" FontFamily=`"Cascadia Mono, Consolas`" FontSize=`"10.5`" FontWeight=`"Bold`" Margin=`"0,0,0,8`"/><ScrollViewer MaxHeight=`"130`" VerticalScrollBarVisibility=`"Auto`"><TextBlock Foreground=`"#FFB3B8`" FontFamily=`"Cascadia Mono, Consolas`" FontSize=`"11.5`" TextWrapping=`"Wrap`" Text=`"$items`"/></ScrollViewer><TextBlock Foreground=`"#8A939E`" FontSize=`"11`" TextWrapping=`"Wrap`" Margin=`"0,10,0,0`" Text=`"May be blocked by group policy, need a reboot, or unsupported on this build. See Ronin.log for details.`"/></StackPanel></Border>"
+            $failBlock = "<Border Background=`"#0B0D11`" BorderBrush=`"#3A1A1E`" BorderThickness=`"1`" CornerRadius=`"2`" Margin=`"0,14,0,0`" Padding=`"12`"><StackPanel><TextBlock Text=`"NEEDS ATTENTION`" Foreground=`"#FF2E3A`" FontFamily=`"Cascadia Mono, Consolas`" FontSize=`"10.5`" FontWeight=`"Bold`" Margin=`"0,0,0,8`"/><ScrollViewer MaxHeight=`"130`" VerticalScrollBarVisibility=`"Auto`"><TextBlock Foreground=`"#FFB3B8`" FontFamily=`"Cascadia Mono, Consolas`" FontSize=`"11.5`" TextWrapping=`"Wrap`" Text=`"$items`"/></ScrollViewer><TextBlock Foreground=`"#8A939E`" FontSize=`"11`" TextWrapping=`"Wrap`" Margin=`"0,10,0,0`" Text=`"May be blocked by group policy, need a reboot, or unsupported on this build. See Ronin.log for details.&#10;A change Ronin could not fully undo stays under Maintenance &gt; Changes by Ronin, so you can press UNDO there again.`"/></StackPanel></Border>"
+        }
+        # Undos only the user can finish (ManualKeys): each named once, under what to do about it.
+        $manualBlock = ''
+        if ($manual.Count) {
+            $todo = [ordered]@{}
+            foreach ($k in $manual) {
+                # The Handheld lists have no label of their own; the first sentence of their tooltip says what they are.
+                $c = $window.FindName($k); $lbl = if ($c -and $c.Content -is [string]) { $c.Content } else { ("$($TweakTips[$k])" -split '\. ')[0] }
+                $how = if ($RoninDB[$k].RevertNote) { $RoninDB[$k].RevertNote } else { "Ronin has no record of the earlier setting, so it changed nothing. Pick the setting you want on the Handheld tab." }
+                $li = "&#8226;  $([System.Security.SecurityElement]::Escape("$lbl  ($k)"))"
+                $todo[$how] = if ($todo.Contains($how)) { "$($todo[$how])&#10;$li" } else { $li }
+            }
+            $rows = ''
+            foreach ($how in $todo.Keys) { $rows += "<TextBlock Foreground=`"#F6D29A`" FontFamily=`"Cascadia Mono, Consolas`" FontSize=`"11.5`" TextWrapping=`"Wrap`" Margin=`"0,8,0,0`" Text=`"$($todo[$how])`"/><TextBlock Foreground=`"#C9D0D7`" FontSize=`"11`" TextWrapping=`"Wrap`" Margin=`"0,4,0,0`" Text=`"$([System.Security.SecurityElement]::Escape($how))`"/>" }
+            $manualBlock = "<Border Background=`"#0B0D11`" BorderBrush=`"#3D2E14`" BorderThickness=`"1`" CornerRadius=`"2`" Margin=`"0,14,0,0`" Padding=`"12`"><StackPanel><TextBlock Text=`"FINISH $(if ($manual.Count -eq 1) { 'THIS' } else { 'THESE' }) YOURSELF`" Foreground=`"#F2A93B`" FontFamily=`"Cascadia Mono, Consolas`" FontSize=`"10.5`" FontWeight=`"Bold`"/><TextBlock Text=`"Ronin can't do this part for you.`" Foreground=`"#8A939E`" FontSize=`"11`" Margin=`"0,6,0,0`"/><ScrollViewer MaxHeight=`"190`" VerticalScrollBarVisibility=`"Auto`" PanningMode=`"VerticalOnly`"><StackPanel>$rows</StackPanel></ScrollViewer></StackPanel></Border>"
         }
         $body = @"
       <UniformGrid Columns="4">$tiles</UniformGrid>
       $failBlock
+      $manualBlock
       <Grid Margin="0,18,0,0">
         <TextBlock Text="every step: status bar &gt; LOG" Foreground="#5C6570" FontFamily="Cascadia Mono, Consolas" FontSize="10" VerticalAlignment="Center"/>
         <Button x:Name="DlgOk" Content="OK" IsDefault="True" HorizontalAlignment="Right" Width="100" Height="34" FontSize="12"/>
@@ -1988,16 +2179,108 @@ Try {
     # A FIXED list: every ID was checked against microsoft/winget-pkgs (2026-11-20). Nothing the user
     # types ever reaches winget, and the engine re-validates each ID's characters before running it.
     # This is the only Ronin feature that downloads anything, and only after a two-step confirm.
+    # 8.1: the third value is how the app shows up in Windows' installed-programs list (the registry's Uninstall
+    # keys - what Settings > Apps reads), so the dialog can mark what's already on this PC. Anchored and strict on
+    # purpose: a missed mark costs nothing (winget --no-upgrade skips an installed app anyway), a false one could
+    # make someone skip an app they don't have. Names checked on the dev PC and against microsoft/winget-pkgs;
+    # traps: "Python Launcher 3.12" is not Python 3.12, VC++ is now "v14 Redistributable", HWiNFO has a (R) sign,
+    # "Epic Online Services" / "GitHub Desktop" / Firefox ESR / Chrome Beta are other products. '' = no entry.
     $script:AppCatalog = @(
-        @{ Cat = 'BROWSERS';   Apps = @( @('Mozilla.Firefox','Firefox'), @('Google.Chrome','Google Chrome'), @('Brave.Brave','Brave'), @('LibreWolf.LibreWolf','LibreWolf') ) }
-        @{ Cat = 'GAMING';     Apps = @( @('Valve.Steam','Steam'), @('EpicGames.EpicGamesLauncher','Epic Games Launcher'), @('GOG.Galaxy','GOG Galaxy'), @('ElectronicArts.EADesktop','EA app'), @('Ubisoft.Connect','Ubisoft Connect'), @('HeroicGamesLauncher.HeroicGamesLauncher','Heroic Games Launcher'), @('Playnite.Playnite','Playnite'), @('Discord.Discord','Discord'), @('Guru3D.Afterburner','MSI Afterburner'), @('Libretro.RetroArch','RetroArch') ) }
-        @{ Cat = 'STREAMING';  Apps = @( @('OBSProject.OBSStudio','OBS Studio'), @('MoonlightGameStreamingProject.Moonlight','Moonlight'), @('LizardByte.Sunshine','Sunshine'), @('Parsec.Parsec','Parsec') ) }
-        @{ Cat = 'MEDIA';      Apps = @( @('VideoLAN.VLC','VLC'), @('Spotify.Spotify','Spotify'), @('HandBrake.HandBrake','HandBrake'), @('Audacity.Audacity','Audacity') ) }
-        @{ Cat = 'UTILITIES';  Apps = @( @('7zip.7zip','7-Zip'), @('voidtools.Everything','Everything (file search)'), @('Microsoft.PowerToys','PowerToys'), @('ShareX.ShareX','ShareX'), @('Notepad++.Notepad++','Notepad++'), @('Bitwarden.Bitwarden','Bitwarden'), @('KeePassXCTeam.KeePassXC','KeePassXC'), @('qBittorrent.qBittorrent','qBittorrent'), @('SumatraPDF.SumatraPDF','SumatraPDF'), @('Malwarebytes.Malwarebytes','Malwarebytes') ) }
-        @{ Cat = 'HARDWARE';   Apps = @( @('CrystalDewWorld.CrystalDiskInfo','CrystalDiskInfo'), @('REALiX.HWiNFO','HWiNFO'), @('CPUID.CPU-Z','CPU-Z'), @('TechPowerUp.GPU-Z','GPU-Z') ) }
-        @{ Cat = 'GAME RUNTIMES'; Apps = @( @('Microsoft.VCRedist.2015+.x64','Visual C++ 2015-2022 (x64)'), @('Microsoft.DotNet.DesktopRuntime.8','.NET 8 Desktop Runtime'), @('Microsoft.DirectX','DirectX End-User Runtime') ) }
-        @{ Cat = 'DEVELOPER';  Apps = @( @('Microsoft.VisualStudioCode','Visual Studio Code'), @('Git.Git','Git'), @('Python.Python.3.12','Python 3.12'), @('OpenJS.NodeJS.LTS','Node.js LTS') ) }
+        @{ Cat = 'BROWSERS';   Apps = @(
+            @('Mozilla.Firefox','Firefox','^Mozilla Firefox (\d[\d.]* )?\((x64|x86|ARM64|aarch64)'),
+            @('Google.Chrome','Google Chrome','^Google Chrome$'),
+            @('Brave.Brave','Brave','^Brave$'),
+            @('LibreWolf.LibreWolf','LibreWolf','^LibreWolf( \(|$| \d)') ) }
+        @{ Cat = 'GAMING';     Apps = @(
+            @('Valve.Steam','Steam','^Steam$'),
+            @('EpicGames.EpicGamesLauncher','Epic Games Launcher','^Epic Games Launcher$'),
+            @('GOG.Galaxy','GOG Galaxy','^GOG GALAXY$'),
+            @('ElectronicArts.EADesktop','EA app','^EA app$'),
+            @('Ubisoft.Connect','Ubisoft Connect','^Ubisoft Connect$'),
+            @('HeroicGamesLauncher.HeroicGamesLauncher','Heroic Games Launcher','^Heroic( \d[\d.]*)?$'),
+            @('Playnite.Playnite','Playnite','^Playnite$'),
+            @('Discord.Discord','Discord','^Discord$'),
+            @('Guru3D.Afterburner','MSI Afterburner','^MSI Afterburner( \d[\d.]*)?$'),
+            @('Libretro.RetroArch','RetroArch','^RetroArch( \d[\d.]*)?$') ) }
+        @{ Cat = 'STREAMING';  Apps = @(
+            @('OBSProject.OBSStudio','OBS Studio','^OBS Studio$'),
+            @('MoonlightGameStreamingProject.Moonlight','Moonlight','^Moonlight Game Streaming Client$'),
+            @('LizardByte.Sunshine','Sunshine','^Sunshine( \d[\d.]*)?$'),
+            @('Parsec.Parsec','Parsec','^Parsec$') ) }
+        @{ Cat = 'MEDIA';      Apps = @(
+            @('VideoLAN.VLC','VLC','^VLC media player$'),
+            @('Spotify.Spotify','Spotify','^Spotify$'),
+            @('HandBrake.HandBrake','HandBrake','^HandBrake( \d[\d.]*)?$'),
+            @('Audacity.Audacity','Audacity','^Audacity( \d[\d.]*)?$') ) }
+        @{ Cat = 'UTILITIES';  Apps = @(
+            @('7zip.7zip','7-Zip','^7-Zip( \d[\d.]*)?( \(|$)'),
+            @('voidtools.Everything','Everything (file search)','^Everything( \d[\d.]*)? \((x64|x86|ARM64|ARM32)'),
+            @('Microsoft.PowerToys','PowerToys','^PowerToys \(Preview\)'),
+            @('ShareX.ShareX','ShareX','^ShareX( \d[\d.]*)?$'),
+            @('Notepad++.Notepad++','Notepad++','^Notepad\+\+( \(|$)'),
+            @('Bitwarden.Bitwarden','Bitwarden','^Bitwarden( \d[\d.]*)?$'),
+            @('KeePassXCTeam.KeePassXC','KeePassXC','^KeePassXC$'),
+            @('qBittorrent.qBittorrent','qBittorrent','^qBittorrent( \d[\d.]*)?$'),
+            @('SumatraPDF.SumatraPDF','SumatraPDF','^SumatraPDF( \(|$)'),
+            @('Malwarebytes.Malwarebytes','Malwarebytes','^Malwarebytes( version \d[\d.]*)?$') ) }
+        @{ Cat = 'HARDWARE';   Apps = @(
+            @('CrystalDewWorld.CrystalDiskInfo','CrystalDiskInfo','^CrystalDiskInfo( |$)'),
+            @('REALiX.HWiNFO','HWiNFO','^HWiNFO\W{0,3}64'),
+            @('CPUID.CPU-Z','CPU-Z','^CPUID CPU-Z( \d[\d.]*)?$'),
+            @('TechPowerUp.GPU-Z','GPU-Z','^TechPowerUp GPU-Z$') ) }
+        @{ Cat = 'GAME RUNTIMES'; Apps = @(
+            @('Microsoft.VCRedist.2015+.x64','Visual C++ 2015-2022 (x64)','^Microsoft Visual C\+\+ (v14|2015|2017|2019|2015-20\d\d) Redistributable \(x64\)'),
+            @('Microsoft.DotNet.DesktopRuntime.8','.NET 8 Desktop Runtime','^Microsoft Windows Desktop Runtime - 8\.\d+\.\d+ \(x64\)$'),
+            @('Microsoft.DirectX','DirectX End-User Runtime','') ) }
+        @{ Cat = 'DEVELOPER';  Apps = @(
+            @('Microsoft.VisualStudioCode','Visual Studio Code','^Microsoft Visual Studio Code( \(User\))?$'),
+            @('Git.Git','Git','^Git( version \d[\d.]*)?$'),
+            @('Python.Python.3.12','Python 3.12','^Python 3\.12\.\d+ \((64-bit|32-bit|ARM64)\)$'),
+            @('OpenJS.NodeJS.LTS','Node.js LTS','^Node\.js( \(LTS\))?$') ) }
     )
+
+    # Every program in Windows' installed-programs list (both registry views, this PC and this account): name +
+    # version. Local only; ~30 ms for ~200 programs. Hidden system components are skipped, like Settings > Apps.
+    function Get-ArpEntries {
+        $out = New-Object System.Collections.Generic.List[object]
+        foreach ($hive in @([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryHive]::CurrentUser)) {
+            foreach ($view in @([Microsoft.Win32.RegistryView]::Registry64, [Microsoft.Win32.RegistryView]::Registry32)) {
+                $base = $null; $k = $null
+                try {
+                    $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, $view)
+                    $k = $base.OpenSubKey('SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall')
+                    if ($k) {
+                        foreach ($sn in $k.GetSubKeyNames()) {
+                            $s = $null
+                            try {
+                                $s = $k.OpenSubKey($sn)
+                                if ($s) {
+                                    $dn = "$($s.GetValue('DisplayName'))".Trim()
+                                    if ($dn -and -not $s.GetValue('SystemComponent')) { $out.Add([PSCustomObject]@{ Name = $dn; Version = "$($s.GetValue('DisplayVersion'))".Trim() }) }
+                                }
+                            } catch {} finally { if ($s) { $s.Close() } }
+                        }
+                    }
+                } catch {} finally { if ($k) { $k.Close() }; if ($base) { $base.Close() } }
+            }
+        }
+        return $out.ToArray()
+    }
+
+    # Which catalog apps are already installed: id -> "VLC media player 3.0.24" (as Windows lists it). Pure, unit-tested.
+    function Find-InstalledCatalogApps ($Catalog, $Entries) {
+        $found = @{}
+        foreach ($grp in @($Catalog)) {
+            foreach ($a in @($grp.Apps)) {
+                $rx = if (@($a).Count -ge 3) { "$($a[2])" } else { '' }
+                if (-not $rx) { continue }
+                foreach ($e in @($Entries)) {
+                    if ($e -and "$($e.Name)" -match $rx) { $found["$($a[0])"] = ("$($e.Name) $($e.Version)").Trim(); break }
+                }
+            }
+        }
+        return $found
+    }
 
     $script:InstallDlg = $null
     function Show-AppInstaller {
@@ -2010,7 +2293,7 @@ Try {
       </Border>
       <TextBlock x:Name="InCount" Foreground="#8A939E" FontFamily="Cascadia Mono, Consolas" FontSize="11.5" Margin="2,10,0,0"/>
       <TextBlock Foreground="#7D8692" FontSize="11" TextWrapping="Wrap" Margin="2,6,0,0"
-                 Text="This is the only part of Ronin that uses the internet, and only when you confirm. Apps download from their publishers through winget and install silently; each app's own license applies. Already-installed apps are skipped. Uninstall them later from Settings &gt; Apps as usual."/>
+                 Text="This is the only part of Ronin that uses the internet, and only when you confirm. Apps download from their publishers through winget and install silently; each app's own license applies. Apps you already have are marked INSTALLED and left as they are. Uninstall them later from Settings &gt; Apps as usual."/>
       <Grid Margin="0,16,0,0">
         <Button x:Name="InClear" Content="CLEAR" HorizontalAlignment="Left" Width="90" Height="32"/>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
@@ -2027,6 +2310,11 @@ Try {
         $amber = $script:BrushAmber   # captured: $script: inside a GetNewClosure block is the closure's own scope
         $h1 = $window.TryFindResource('H1')   # the main window's red "//" section tag
         $boxes = New-Object System.Collections.Generic.List[object]
+        # 8.1: what's already on this PC, from Windows' installed-programs list (local, ~30 ms). Never fatal.
+        $have = @{}; try { $arp = Get-ArpEntries; $have = Find-InstalledCatalogApps $script:AppCatalog $arp } catch {}
+        $names = @{}
+        $tagBrush = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromRgb(0x7F, 0xD9, 0xA0))
+        $dimBrush = [System.Windows.Media.SolidColorBrush]::new([System.Windows.Media.Color]::FromRgb(0x9A, 0xA3, 0xAD))
         foreach ($grp in $script:AppCatalog) {
             $h = New-Object System.Windows.Controls.ContentControl
             if ($h1) { $h.Style = $h1 }
@@ -2037,7 +2325,16 @@ Try {
             $ug.Columns = 2
             foreach ($a in $grp.Apps) {
                 $cb = New-Object System.Windows.Controls.CheckBox
-                $cb.Content = $a[1]; $cb.Tag = $a[0]; $cb.ToolTip = "winget ID: $($a[0])"
+                $cb.Tag = $a[0]; $names["$($a[0])"] = "$($a[1])"
+                if ($have.ContainsKey("$($a[0])")) {
+                    # The name dimmed + a green INSTALLED tag. Still tickable: a wrong mark must never block an install.
+                    $tb = New-Object System.Windows.Controls.TextBlock
+                    $r1 = New-Object System.Windows.Documents.Run ("$($a[1])"); $r1.Foreground = $dimBrush
+                    $r2 = New-Object System.Windows.Documents.Run ("  INSTALLED"); $r2.FontSize = 9.5; $r2.FontFamily = "Cascadia Mono, Consolas"; $r2.Foreground = $tagBrush
+                    [void]$tb.Inlines.Add($r1); [void]$tb.Inlines.Add($r2)
+                    $cb.Content = $tb
+                    $cb.ToolTip = "Already on this PC: $($have["$($a[0])"]). Installing it again leaves it as it is.`nwinget ID: $($a[0])"
+                } else { $cb.Content = $a[1]; $cb.ToolTip = "winget ID: $($a[0])" }
                 $cb.FontSize = 13
                 $cb.Margin = New-Object System.Windows.Thickness(2, 3, 2, 3)
                 [void]$ug.Children.Add($cb); $boxes.Add($cb)
@@ -2045,9 +2342,10 @@ Try {
             [void]$list.Children.Add($ug)
         }
         $disarm = { if ($goBtn.Tag -eq "ARMED") { $goBtn.Tag = $null; $goBtn.Content = "INSTALL SELECTED"; $goBtn.ClearValue([System.Windows.Controls.Control]::BackgroundProperty) } }.GetNewClosure()
+        $haveCount = $have.Count
         $refreshCount = {
             $n = 0; foreach ($c in $boxes) { if ($c.IsChecked) { $n++ } }
-            $count.Text = "$n of $($boxes.Count) selected"
+            $count.Text = "$n of $($boxes.Count) selected" + $(if ($haveCount) { " - $haveCount already installed" } else { '' })
             & $disarm
         }.GetNewClosure()
         & $refreshCount
@@ -2056,7 +2354,7 @@ Try {
         $dlg.FindName("InCancel").Add_Click({ Invoke-UiSafe 'Install Apps CANCEL' { $dlg.Close() } }.GetNewClosure())
         # Two-step confirm, like Debloat's REMOVE. Never a modal.
         $goBtn.Add_Click({ Invoke-UiSafe 'Install Apps INSTALL' {
-            $sel = @(); foreach ($c in $boxes) { if ($c.IsChecked) { $sel += [PSCustomObject]@{ Id = "$($c.Tag)"; Name = "$($c.Content)" } } }
+            $sel = @(); foreach ($c in $boxes) { if ($c.IsChecked) { $sel += [PSCustomObject]@{ Id = "$($c.Tag)"; Name = "$($names["$($c.Tag)"])" } } }
             if ($sel.Count -eq 0) { $count.Text = "Nothing selected."; & $disarm; return }
             if ($goBtn.Tag -ne "ARMED") {
                 $goBtn.Tag = "ARMED"; $goBtn.Content = "CONFIRM INSTALL ($($sel.Count))"
@@ -2072,7 +2370,7 @@ Try {
         $script:InstallDlg = $dlg
         $dlg.Show()
         try { [void]$dlg.Activate() } catch {}
-        Write-Diag "INSTALL APPS: dialog open ($($boxes.Count) apps)" "UI"
+        Write-Diag "INSTALL APPS: dialog open ($($boxes.Count) apps, $haveCount already installed)" "UI"
     }
     $window.FindName("Btn_InstallApps").Add_Click({ Invoke-UiSafe 'Install Apps' { Show-AppInstaller } })
 
@@ -2107,6 +2405,7 @@ Try {
         Tab_Advanced  = @{ Title = 'ADVANCED TOOLS'; Crumb = 'advanced';    Ghost = 'ADVANCED';  Nav = 'Nav_Advanced';  Apply = 'Btn_RunAdvanced';  Sub = 'Expert tweaks for low latency and deep optimization.' }
         Tab_Maint     = @{ Title = 'MAINTENANCE';    Crumb = 'maintenance'; Ghost = 'REPAIR';    Nav = 'Nav_Maint';     Apply = $null;              Sub = 'Repair, clean up, and see (or undo) everything Ronin changed.' }
         Tab_Declutter = @{ Title = 'DECLUTTER';      Crumb = 'declutter';   Ghost = 'DECLUTTER'; Nav = 'Nav_Declutter'; Apply = 'Btn_RunDeclutter'; Sub = 'Ads, nags and surprise restarts out. Your PC, your rules - every change reverts.' }
+        Tab_Hardware  = @{ Title = 'HARDWARE';       Crumb = 'hardware';    Ghost = 'HARDWARE';  Nav = 'Nav_Hardware';  Apply = $null;              Sub = "What's inside this PC and whether it's set up right. Read-only: nothing here changes your PC." }
     }
     # Each Apply button's own label, so "APPLY 3 CHANGES" can go back to it when nothing is queued.
     $script:ApplyLabels = @{}
@@ -2171,13 +2470,18 @@ Try {
         $t.Text = if ($Counts.Total -gt 0) { "$($Counts.On)/$($Counts.Total)" } else { "" }
     }
     function Update-NavCounts {
-        foreach ($tn in @($script:TabMeta.Keys)) { $tab = $window.FindName($tn); if ($tab) { Set-NavCount $script:TabMeta[$tn].Nav (Get-TabCounts $tab) } }
+        foreach ($tn in @($script:TabMeta.Keys)) {
+            if ($tn -eq 'Tab_Hardware') { Update-HwNavCount; continue }   # 8.1: checks passed, not switches
+            $tab = $window.FindName($tn); if ($tab) { Set-NavCount $script:TabMeta[$tn].Nav (Get-TabCounts $tab) }
+        }
     }
     # The header's ACTIVE / QUEUED / REBOOT tiles, DISCARD, this tab's nav count, and its Apply button
     # ("APPLY 3 CHANGES" + hazard stripes while something is queued; a preview waiting for its confirm is left alone).
     function Update-TabCounts {
         $tab = $window.FindName("MainTabs").SelectedItem
         if (-not $tab) { return }
+        if ($tab.Name -eq 'Tab_Hardware') { Update-HwHeader; return }   # 8.1: CHECKS / TIPS / ALERTS
+        Set-KpiLabels 'ACTIVE' 'QUEUED' 'REBOOT'
         $m = $script:TabMeta[$tab.Name]
         $c = Get-TabCounts $tab
         $window.FindName("Kpi_Active").Text = if ($c.Total -gt 0) { "$($c.On)/$($c.Total)" } else { "--" }
@@ -2210,6 +2514,27 @@ Try {
         # "APPLY N CHANGES" with the new count instead of offering a stale one.
         if ($script:ApplyOriginal.Count) { Reset-ApplyButtons }
         Update-TabCounts
+    }
+    # LOAD RECOMMENDED (8.1): ticks Auto Optimize's recommended switches and stops there; the user reviews, then presses Apply.
+    # The audit shows what IS on, so on a fresh PC the page had nothing ticked and nothing to apply. Never touches the
+    # OPTIONAL group ($AutoOptional), rows this PC has no hardware for (hidden), or anything before the first audit.
+    function Invoke-LoadRecommended {
+        $known = 0; $queued = 0
+        foreach ($k in @($AutoMap.Keys)) {
+            if ($AutoOptional -contains $k) { continue }
+            $b = $window.FindName($AutoMap[$k])
+            if (-not $b -or $b.Visibility -ne 'Visible' -or -not $b.IsEnabled -or $null -eq (Get-AuditState $b)) { continue }
+            $known++; $b.IsChecked = $true; Set-QueueMark $b
+            if ("$($b.Tag)" -eq 'Q') { $queued++ }
+        }
+        Reset-ApplyButtons   # retires a stale preview and repaints the counts
+        if (-not $known) { Log "Ronin is still checking this PC. Try again when the scan has finished."; return }
+        if ($queued) { Log "Ticked the recommended switches: $queued to change. Untick any you don't want, then press Apply."; return }
+        $lb = $window.FindName("Btn_LoadRec")
+        $script:ApplyOriginal['Btn_LoadRec'] = @{ Content = $lb.Content; Background = $null; Sig = '' }
+        $lb.Content = "ALREADY SET"; $lb.Tag = 'FLASH'
+        Log "Everything Ronin recommends is already on."
+        $script:ApplyDisarmTimer.Interval = [TimeSpan]::FromSeconds(2); $script:ApplyDisarmTimer.Start()
     }
     # DISCARD: this tab's queued switches go back to what the audit found. Nothing on the PC changes.
     function Invoke-DiscardQueued {
@@ -2331,7 +2656,7 @@ Try {
         $msg = if ($t -is [System.Windows.Controls.ToolTip]) { "$($t.Content)" } else { "$t" }
         $d.Text = if ($Pinned) { "$msg (PINNED - right-click to unpin)" } else { $msg }
         $d.Foreground = if ($Pinned) { $script:BrushBlue } else { $script:BrushDojo }
-        if ($title) { $lbl = if ($Ctrl.Content -is [string]) { $Ctrl.Content } else { $Ctrl.Name }; $title.Text = "$lbl".ToUpper() }
+        if ($title) { $lbl = if ($Ctrl.Content -is [string]) { $Ctrl.Content } else { $Ctrl.Name }; $title.Text = "$lbl".ToUpperInvariant() }
         if ($reg) { $reg.Text = Get-RegTarget $Ctrl.Name }
     }
 
@@ -2406,6 +2731,377 @@ Try {
     $window.FindName("Status_Msg").Add_MouseLeftButtonUp({ Invoke-UiSafe 'Status_Msg Click' { Set-LogPanel ($window.FindName("LogPanel").Visibility -ne "Visible") } })
     $sp = $window.FindName("SearchPlaceholder"); if ($sp) { $sp.Text = "search $($RoninDB.Count) tweaks..." }
 
+    # =====================================================================================
+    # 8.1 HARDWARE TAB - the UI half. The engine reads (job HW_SCAN -> Invoke-HardwareScan, in a timed side
+    # runspace) and leaves a plain report in $SyncHash.HwReport, then asks through the mailbox ('HW'). Everything
+    # here runs on the UI thread and only PAINTS that report - no CIM call on this thread (invariant 8). Its buttons
+    # open Windows' own tools / Settings pages; nothing on this tab changes the PC.
+    # =====================================================================================
+    $script:BrushLabel = New-FrozenBrush '#C9D0D7'; $script:BrushDim = New-FrozenBrush '#8A939E'; $script:BrushSeg = New-FrozenBrush '#232830'
+    $script:BrushTile = New-FrozenBrush '#0B0D11'; $script:BrushHair = New-FrozenBrush '#1B1F26'; $script:BrushRule = New-FrozenBrush '#15191E'
+    $script:BrushSlotOn = New-FrozenBrush '#26FF2E3A'; $script:BrushSlotOnTxt = New-FrozenBrush '#FF8A92'; $script:BrushSlotEmpty = New-FrozenBrush '#3E454E'
+    $script:BrushHover = New-FrozenBrush '#14FFFFFF'; $script:BrushFailBdr = New-FrozenBrush '#8A1F27'; $script:BrushUsed = New-FrozenBrush '#5A626D'
+    $script:BrushDriveBdr = New-FrozenBrush '#2A3038'; $script:BrushName = New-FrozenBrush '#E6EAEE'; $script:BrushWhite = New-FrozenBrush '#FFFFFF'
+    $script:HwScanning = $false
+    $script:HwFontMono = $window.FindResource('Mono'); $script:HwFontCond = $window.FindResource('Cond'); $script:HwFontMdl2 = New-Object System.Windows.Media.FontFamily('Segoe MDL2 Assets')
+    $script:HwDot = " $([char]0xB7) "
+
+    function New-HwText ([string]$Text, $Font, [double]$Size, $Brush) {
+        $t = New-Object System.Windows.Controls.TextBlock
+        $t.Text = $Text; $t.FontSize = $Size; $t.Foreground = $Brush; $t.VerticalAlignment = 'Center'
+        if ($Font) { $t.FontFamily = $Font }
+        return $t
+    }
+    function New-HwGrid ([object[]]$Cols) {
+        # $Cols: numbers = fixed px, '*' = star, 'a' = auto
+        $g = New-Object System.Windows.Controls.Grid
+        foreach ($c in $Cols) {
+            $cd = New-Object System.Windows.Controls.ColumnDefinition
+            $cd.Width = if ($c -eq '*') { New-Object System.Windows.GridLength(1, [System.Windows.GridUnitType]::Star) } elseif ($c -eq 'a') { [System.Windows.GridLength]::Auto } else { New-Object System.Windows.GridLength([double]$c) }
+            $g.ColumnDefinitions.Add($cd)
+        }
+        return $g
+    }
+    function Set-HwCol ($El, [int]$Col) { [System.Windows.Controls.Grid]::SetColumn($El, $Col); return $El }
+
+    # One small stat tile (CPU base clock, GPU temp...). Text trims: a tile is ~70 px.
+    function New-HwStat ([string]$Label, [string]$Value, [bool]$Last) {
+        $b = New-Object System.Windows.Controls.Border
+        $b.Background = $script:BrushTile; $b.BorderBrush = $script:BrushHair; $b.BorderThickness = New-Object System.Windows.Thickness(1)
+        $b.Padding = New-Object System.Windows.Thickness(8, 4, 6, 4); $b.Margin = New-Object System.Windows.Thickness(0, 0, $(if ($Last) { 0 } else { 5 }), 0)
+        $sp = New-Object System.Windows.Controls.StackPanel
+        $l = New-Object System.Windows.Controls.TextBlock; $l.Text = $Label; $l.Style = $window.FindResource('KpiLabel'); $l.TextTrimming = 'CharacterEllipsis'
+        $v = New-HwText $Value $script:HwFontCond 14 $script:BrushName; $v.FontWeight = 'SemiBold'; $v.TextTrimming = 'CharacterEllipsis'
+        [void]$sp.Children.Add($l); [void]$sp.Children.Add($v); $b.Child = $sp
+        return $b
+    }
+
+    # A drive card: letter tile (red edge = the Windows drive), name + health, meta line, used bar, life / SMART.
+    function New-HwDriveCard ($D, [bool]$Last) {
+        $g = New-HwGrid @(38, '*'); $g.Margin = New-Object System.Windows.Thickness(0, 0, 0, $(if ($Last) { 0 } else { 14 }))
+        $left = New-Object System.Windows.Controls.StackPanel; $left.VerticalAlignment = 'Top'
+        $tile = New-Object System.Windows.Controls.Border
+        $tile.Width = 34; $tile.Height = 34; $tile.Background = $script:BrushTile; $tile.BorderThickness = New-Object System.Windows.Thickness(1); $tile.CornerRadius = New-Object System.Windows.CornerRadius(2)
+        $tile.BorderBrush = if ($D.State -eq 'fail') { $script:BrushFailBdr } elseif ($D.System) { $script:BrushAccent } else { $script:BrushDriveBdr }
+        $lt = New-HwText "$($D.Letter)" $script:HwFontCond 17 $script:BrushInk; $lt.FontWeight = 'SemiBold'; $lt.HorizontalAlignment = 'Center'
+        $tile.Child = $lt; [void]$left.Children.Add($tile)
+        if ($D.System) { $w = New-HwText 'WIN' $script:HwFontMono 8 $script:BrushAccent; $w.FontWeight = 'Bold'; $w.HorizontalAlignment = 'Center'; $w.Margin = New-Object System.Windows.Thickness(0, 3, 0, 0); [void]$left.Children.Add($w) }
+        [void]$g.Children.Add($left)
+
+        $body = New-Object System.Windows.Controls.StackPanel; $body.Margin = New-Object System.Windows.Thickness(8, 0, 0, 0); [void](Set-HwCol $body 1)
+        $nr = New-HwGrid @('*', 'a')
+        $nm = New-HwText "$($D.Name)" $null 12 $script:BrushName; $nm.FontWeight = 'SemiBold'; $nm.TextTrimming = 'CharacterEllipsis'; [void]$nr.Children.Add($nm)
+        $pillCol = switch ($D.State) { 'fail' { $script:BrushAccent } 'warn' { $script:BrushAmber } 'ok' { $script:BrushGreen } default { $script:BrushIdx } }
+        $pillTxt = switch ($D.State) { 'fail' { 'FAILING' } 'warn' { 'WARNING' } 'ok' { 'HEALTHY' } default { 'UNKNOWN' } }
+        $pill = New-Object System.Windows.Controls.StackPanel; $pill.Orientation = 'Horizontal'; $pill.Margin = New-Object System.Windows.Thickness(6, 0, 0, 0); [void](Set-HwCol $pill 1)
+        $dotEl = New-Object System.Windows.Shapes.Ellipse; $dotEl.Width = 5; $dotEl.Height = 5; $dotEl.Fill = $pillCol; $dotEl.VerticalAlignment = 'Center'; $dotEl.Margin = New-Object System.Windows.Thickness(0, 0, 5, 0)
+        $pt = New-HwText $pillTxt $script:HwFontMono 8.5 $pillCol; $pt.FontWeight = 'Bold'
+        [void]$pill.Children.Add($dotEl); [void]$pill.Children.Add($pt); [void]$nr.Children.Add($pill)
+        [void]$body.Children.Add($nr)
+        $meta = New-HwText "$($D.Meta)" $script:HwFontMono 9 $script:BrushMuted; $meta.TextTrimming = 'CharacterEllipsis'; $meta.Margin = New-Object System.Windows.Thickness(0, 1, 0, 0)
+        [void]$body.Children.Add($meta)
+        if ($D.UsedPct -ge 0) {
+            $bar = New-HwGrid @(); $bar.Height = 4; $bar.Margin = New-Object System.Windows.Thickness(0, 6, 0, 0)
+            foreach ($w in @([Math]::Max(0, $D.UsedPct), [Math]::Max(0, 100 - $D.UsedPct))) { $cd = New-Object System.Windows.Controls.ColumnDefinition; $cd.Width = New-Object System.Windows.GridLength([double]$w, [System.Windows.GridUnitType]::Star); $bar.ColumnDefinitions.Add($cd) }
+            $bg = New-Object System.Windows.Controls.Border; $bg.Background = $script:BrushHair; [System.Windows.Controls.Grid]::SetColumnSpan($bg, 2); [void]$bar.Children.Add($bg)
+            $fill = New-Object System.Windows.Controls.Border
+            $fill.Background = if ($D.UsedPct -ge 90) { $script:BrushAmber } elseif ($D.System) { $window.FindResource('OnFill') } else { $script:BrushUsed }
+            [void]$bar.Children.Add($fill); [void]$body.Children.Add($bar)
+        }
+        $uf = New-HwGrid @('*', 'a'); $uf.Margin = New-Object System.Windows.Thickness(0, 3, 0, 0)
+        $u = New-HwText "$($D.UsedTxt)" $script:HwFontMono 9.5 $script:BrushDim; $u.TextTrimming = 'CharacterEllipsis'; [void]$uf.Children.Add($u)
+        $f = New-HwText "$($D.FreeTxt)" $script:HwFontMono 9.5 $(if ($D.UsedPct -ge 90) { $script:BrushAmber } else { $script:BrushDim }); $f.Margin = New-Object System.Windows.Thickness(6, 0, 0, 0); [void]$uf.Children.Add((Set-HwCol $f 1))
+        [void]$body.Children.Add($uf)
+        $lr = New-HwGrid @('a', '*'); $lr.Margin = New-Object System.Windows.Thickness(0, 4, 0, 0)
+        $ls = New-Object System.Windows.Controls.StackPanel; $ls.Orientation = 'Horizontal'
+        if ($D.Life -ge 0) {
+            [void]$ls.Children.Add((New-HwText 'LIFE' $script:HwFontMono 8.5 $script:BrushIdx))
+            $segs = New-Object System.Windows.Controls.StackPanel; $segs.Orientation = 'Horizontal'; $segs.VerticalAlignment = 'Center'; $segs.Margin = New-Object System.Windows.Thickness(5, 0, 5, 0)
+            $lifeCol = if ($D.Life -lt 30) { $script:BrushAccent } elseif ($D.Life -lt 90) { $script:BrushLabel } else { $script:BrushGreen }
+            $lit = [Math]::Round($D.Life / 10)
+            for ($k = 0; $k -lt 10; $k++) { $rc = New-Object System.Windows.Shapes.Rectangle; $rc.Width = 4; $rc.Height = 8; $rc.Margin = New-Object System.Windows.Thickness(0, 0, 2, 0); $rc.Fill = $(if ($k -lt $lit) { $lifeCol } else { $script:BrushSeg }); [void]$segs.Children.Add($rc) }
+            [void]$ls.Children.Add($segs)
+            [void]$ls.Children.Add((New-HwText "$($D.Life)%" $script:HwFontMono 9.5 $script:BrushLabel))
+        } else {
+            [void]$ls.Children.Add((New-HwText $(if ($D.SmartLabel) { "$($D.SmartLabel)" } else { 'HEALTH' }) $script:HwFontMono 8.5 $script:BrushIdx))
+            $sm = New-HwText "$($D.Smart)" $script:HwFontMono 9.5 $(if ($D.State -eq 'fail') { $script:BrushAccent } elseif ($D.State -eq 'ok') { $script:BrushGreen } else { $script:BrushLabel }); $sm.Margin = New-Object System.Windows.Thickness(5, 0, 0, 0)
+            [void]$ls.Children.Add($sm)
+        }
+        [void]$lr.Children.Add($ls)
+        $rt = New-HwText "$($D.Right)" $script:HwFontMono 9.5 $script:BrushDim; $rt.HorizontalAlignment = 'Right'; $rt.TextTrimming = 'CharacterEllipsis'; $rt.Margin = New-Object System.Windows.Thickness(6, 0, 0, 0)
+        [void]$lr.Children.Add((Set-HwCol $rt 1)); [void]$body.Children.Add($lr)
+        [void]$g.Children.Add($body)
+        # Hover: everything this drive reported, in the info panel (right-click pins it).
+        $g.Background = [System.Windows.Media.Brushes]::Transparent
+        $g.Tag = @{ Label = "$($D.Letter) $($D.Name)"; Info = "$($D.Info)"; Source = "$($D.Source)" }
+        $g.Add_MouseEnter($script:HwRowEnter); $g.Add_MouseLeave($script:HwRowLeave); $g.Add_PreviewMouseRightButtonDown($script:HwRowPin)
+        return $g
+    }
+
+    # The info panel for a check row (hover; right-click pins it, like the tweak switches).
+    function Show-HwInfo ($C, [switch]$Pinned) {
+        $d = $Global:RoninDojo; if (-not $d -or -not $C) { return }
+        $d.Text = if ($Pinned) { "$($C.Info) (PINNED - right-click to unpin)" } else { "$($C.Info)" }
+        $d.Foreground = if ($Pinned) { $script:BrushBlue } else { $script:BrushDojo }
+        $t = $window.FindName("Txt_DojoTitle"); if ($t) { $t.Text = "$($C.Label)".ToUpperInvariant() }
+        $r = $window.FindName("Txt_DojoReg"); if ($r) { $r.Text = "source: $($C.Source)" }
+    }
+    # A chip only ever opens a Windows Settings page.
+    $script:HwChipTargets = @{ OPEN = 'ms-settings:display-advanced'; CLEAN = 'ms-settings:storagesense' }
+    $script:HwRowEnter = { param($s, $e) $s.Background = $script:BrushHover; if (-not $script:DojoLock) { Show-HwInfo $s.Tag } }
+    $script:HwRowLeave = { param($s, $e) $s.Background = [System.Windows.Media.Brushes]::Transparent; if (-not $script:DojoLock) { Show-DojoInfo $null } }
+    $script:HwRowPin = { param($s, $e) if ($script:DojoLock) { $script:DojoLock = $false; Show-DojoInfo $null } else { Show-HwInfo $s.Tag -Pinned; $script:DojoLock = $true } }
+    $script:HwChipClick = { param($s, $e) Invoke-UiSafe 'Hardware chip' {
+        $target = $script:HwChipTargets["$($s.Tag)"]
+        if ($target) { Start-Process $target; Log "Opened Windows Settings ($target)." }
+    } }
+    function New-HwCheckRow ($C) {
+        $g = New-HwGrid @(21, '*', 'a', 'a'); $g.Height = 21; $g.Background = [System.Windows.Media.Brushes]::Transparent; $g.Tag = $C
+        switch ($C.Status) {
+            'pass'  { $glyph = [char]0xE73E; $gc = $script:BrushGreen; $vc = $script:BrushMuted }
+            'tip'   { $glyph = [char]0xE7BA; $gc = $script:BrushAmber; $vc = $script:BrushAmber }
+            'alert' { $glyph = [char]0xE783; $gc = $script:BrushAccent; $vc = $script:BrushAccent }
+            default { $glyph = [char]0xE946; $gc = $script:BrushDim; $vc = $script:BrushMuted }
+        }
+        $gl = New-HwText "$glyph" $script:HwFontMdl2 10 $gc; $gl.HorizontalAlignment = 'Center'; [void]$g.Children.Add($gl)
+        $lb = New-HwText "$($C.Label)" $null 11.5 $(if ($C.Status -eq 'tip' -or $C.Status -eq 'alert') { $script:BrushInk } else { $script:BrushLabel }); $lb.TextTrimming = 'CharacterEllipsis'
+        [void]$g.Children.Add((Set-HwCol $lb 1))
+        $vt = New-HwText "$($C.Value)" $script:HwFontMono 9 $vc; $vt.Margin = New-Object System.Windows.Thickness(6, 0, 4, 0); [void]$g.Children.Add((Set-HwCol $vt 2))
+        if ($C.Chip -and $script:HwChipTargets.ContainsKey("$($C.Chip)")) {
+            $chip = New-Object System.Windows.Controls.Border
+            $chip.BorderBrush = $gc; $chip.BorderThickness = New-Object System.Windows.Thickness(1); $chip.CornerRadius = New-Object System.Windows.CornerRadius(2)
+            $chip.Padding = New-Object System.Windows.Thickness(5, 0, 5, 1); $chip.Margin = New-Object System.Windows.Thickness(2, 0, 3, 0); $chip.VerticalAlignment = 'Center'
+            $chip.Background = $script:BrushTile; $chip.Cursor = [System.Windows.Input.Cursors]::Hand; $chip.Tag = "$($C.Chip)"
+            $ct = New-HwText "$($C.Chip)" $script:HwFontMono 8 $gc; $ct.FontWeight = 'Bold'; $chip.Child = $ct
+            $chip.ToolTip = "Opens Windows Settings. Ronin changes nothing itself."
+            $chip.Add_MouseLeftButtonUp($script:HwChipClick)
+            [void]$g.Children.Add((Set-HwCol $chip 3))
+        }
+        $g.Add_MouseEnter($script:HwRowEnter); $g.Add_MouseLeave($script:HwRowLeave); $g.Add_PreviewMouseRightButtonDown($script:HwRowPin)
+        return $g
+    }
+    function Set-HwPlaceholder ([string]$Text) {
+        $pc = $window.FindName('Hw_Checks'); if (-not $pc) { return }
+        $pc.Children.Clear()
+        $t = New-HwText $Text $null 11.5 $script:BrushMuted; $t.TextWrapping = 'Wrap'; $t.Margin = New-Object System.Windows.Thickness(0, 6, 0, 0)
+        [void]$pc.Children.Add($t)
+    }
+
+    # Paint the whole tab from the report. Safe to call any time (no report = nothing to do).
+    function Show-HwReport {
+        $script:HwScanning = $false
+        $r = $SyncHash.HwReport; if (-not $r) { return }
+        $sc = $window.FindName('Hw_Scanned'); if ($sc) { $sc.Text = "SCANNED $((Get-Date).ToString('HH:mm'))" }
+        if ($r.Failed) { Set-HwPlaceholder "The scan didn't finish: $($r.Failed). RESCAN tries again; the diagnostic log has the details."; Update-HwNavCount; Update-TabCounts; return }
+
+        # strip
+        $st = $window.FindName('Hw_Strip')
+        if ($st -and $r.Strip) {
+            $st.Inlines.Clear()
+            $parts = @(@($r.Strip.Machine, $script:BrushName), @('BIOS', $r.Strip.Bios), @('OS', $r.Strip.Os), @('UP', $r.Strip.Up))
+            foreach ($p in $parts) {
+                if ($p[0] -eq $r.Strip.Machine) { $run = New-Object System.Windows.Documents.Run("$($p[0])"); $run.Foreground = $script:BrushName; [void]$st.Inlines.Add($run); continue }
+                if (-not $p[1]) { continue }
+                $sep = New-Object System.Windows.Documents.Run("   //   $($p[0]) "); $sep.Foreground = $script:BrushIdx; $sep.FontSize = 8.5; [void]$st.Inlines.Add($sep)
+                $val = New-Object System.Windows.Documents.Run("$($p[1])"); $val.Foreground = $script:BrushLabel; [void]$st.Inlines.Add($val)
+            }
+        }
+
+        # storage
+        $dl = $window.FindName('Hw_Drives')
+        if ($dl) {
+            $dl.Children.Clear()
+            $disks = @($r.Disks)
+            for ($i = 0; $i -lt $disks.Count; $i++) { [void]$dl.Children.Add((New-HwDriveCard $disks[$i] ($i -eq $disks.Count - 1))) }
+            if (-not $disks.Count) { $t = New-HwText 'No drives could be read.' $null 11.5 $script:BrushMuted; [void]$dl.Children.Add($t) }
+            $more = $window.FindName('Hw_DriveMore')
+            if ($more) { if ($disks.Count -gt 4) { $more.Text = "$($disks.Count) DRIVES - SCROLL FOR MORE"; $more.Visibility = 'Visible' } else { $more.Visibility = 'Collapsed' } }
+            $sv = $window.FindName('Hw_DriveScroll'); if ($sv) { $sv.ScrollToTop() }
+        }
+        $bs = $window.FindName('Hw_BatterySection')
+        if ($bs) {
+            if ($r.Battery) {
+                $b = $r.Battery
+                $h = $window.FindName('Hw_BatHealth'); $h.Text = if ($b.Health -gt 0) { "$([Math]::Min(100, $b.Health))% HEALTH" } else { 'HEALTH --' }
+                $h.Foreground = if ($b.Health -gt 0 -and $b.Health -lt 80) { $script:BrushAmber } else { $script:BrushInk }
+                $now = @(); if ($b.Charge -gt 0) { $now += "$($b.Charge)%" }; if ($b.State) { $now += "$($b.State)" }
+                $window.FindName('Hw_BatNow').Text = $now -join $script:HwDot
+                $window.FindName('Hw_BatMeta').Text = "$($b.Full) of $($b.Design) when new$(if ($b.Cycles) { "$($script:HwDot)$($b.Cycles) charge cycles" })"
+                $bs.Visibility = 'Visible'
+            } else { $bs.Visibility = 'Collapsed' }
+        }
+
+        # processor / memory / graphics / display
+        $window.FindName('Hw_CpuName').Text = "$($r.Cpu.Name)"; $window.FindName('Hw_CpuMeta').Text = "$($r.Cpu.Meta)"
+        $cs = $window.FindName('Hw_CpuStats'); $cs.Children.Clear(); $stats = @($r.Cpu.Stats)
+        for ($i = 0; $i -lt $stats.Count; $i++) { [void]$cs.Children.Add((New-HwStat $stats[$i][0] $stats[$i][1] ($i -eq $stats.Count - 1))) }
+        $cs.Visibility = if ($stats.Count) { 'Visible' } else { 'Collapsed' }
+        $window.FindName('Hw_MemTotal').Text = "$($r.Memory.Total)"
+        $ms = $window.FindName('Hw_MemSpeed'); $ms.Text = "$($r.Memory.Speed)"; $ms.Foreground = if ($r.Memory.SpeedState -eq 'tip') { $script:BrushAmber } else { $script:BrushInk }
+        $sl = $window.FindName('Hw_MemSlots'); $sl.Children.Clear(); $slots = @($r.Memory.Slots)
+        if ($r.Memory.Slots -and $slots.Count) {
+            for ($i = 0; $i -lt $slots.Count; $i++) {
+                $s = $slots[$i]; $on = [bool]$s.Size
+                $bd = New-Object System.Windows.Controls.Border; $bd.Height = 30; $bd.BorderThickness = New-Object System.Windows.Thickness(1)
+                $bd.Margin = New-Object System.Windows.Thickness(0, 0, $(if ($i -eq $slots.Count - 1) { 0 } else { 4 }), 0)
+                $bd.Background = if ($on) { $script:BrushSlotOn } else { $script:BrushTile }; $bd.BorderBrush = if ($on) { $script:BrushAccent } else { $script:BrushSeg }
+                $sp = New-Object System.Windows.Controls.StackPanel; $sp.VerticalAlignment = 'Center'
+                $n1 = New-HwText "$($s.Name)" $script:HwFontMono 8 $(if ($on) { $script:BrushSlotOnTxt } else { $script:BrushIdx }); $n1.HorizontalAlignment = 'Center'; $n1.TextTrimming = 'CharacterEllipsis'
+                $n2 = if ($on) { New-HwText "$($s.Size)" $script:HwFontCond 11.5 $script:BrushInk } else { New-HwText 'EMPTY' $script:HwFontMono 8.5 $script:BrushSlotEmpty }
+                if ($on) { $n2.FontWeight = 'SemiBold' }; $n2.HorizontalAlignment = 'Center'; $n2.TextTrimming = 'CharacterEllipsis'
+                if ($s.Name) { [void]$sp.Children.Add($n1) }; [void]$sp.Children.Add($n2); $bd.Child = $sp
+                [void]$sl.Children.Add($bd)
+            }
+            $sl.Visibility = 'Visible'
+        } else { $sl.Visibility = 'Collapsed' }
+        $mm = $window.FindName('Hw_MemMeta'); $mm.Text = "$($r.Memory.Meta)"; $mm.Margin = New-Object System.Windows.Thickness(0, $(if ($sl.Visibility -eq 'Visible') { 0 } else { 1 }), 0, 12)
+        $window.FindName('Hw_GpuName').Text = "$($r.Gpu.Name)$(if ($r.Gpu.More) { " (+$($r.Gpu.More))" })"
+        $window.FindName('Hw_GpuMeta').Text = "$($r.Gpu.Meta)"; $window.FindName('Hw_GpuDriver').Text = "$($r.Gpu.Driver)"
+        $gs = $window.FindName('Hw_GpuStats'); $gs.Children.Clear(); $gst = @($r.Gpu.Stats)
+        for ($i = 0; $i -lt $gst.Count; $i++) { [void]$gs.Children.Add((New-HwStat $gst[$i][0] $gst[$i][1] ($i -eq $gst.Count - 1))) }
+        $gs.Visibility = if ($gst.Count) { 'Visible' } else { 'Collapsed' }
+        $gd = $window.FindName('Hw_GpuDriver'); $gd.Margin = New-Object System.Windows.Thickness(0, 1, 0, $(if ($gst.Count) { 0 } else { 12 }))
+        $window.FindName('Hw_DispName').Text = "$($r.Display.Name)"
+        $hz = $window.FindName('Hw_DispHz'); $hz.Text = "$($r.Display.Hz)"; $hz.Foreground = if ($r.Display.HzState -eq 'tip') { $script:BrushAmber } else { $script:BrushInk }
+        $window.FindName('Hw_DispMeta').Text = "$($r.Display.Meta)"
+
+        # setup checks
+        $pc = $window.FindName('Hw_Checks'); $pc.Children.Clear()
+        foreach ($c in @($r.Checks)) {
+            [void]$pc.Children.Add((New-HwCheckRow $c))
+            $rule = New-Object System.Windows.Shapes.Rectangle; $rule.Height = 1; $rule.Fill = $script:BrushRule; [void]$pc.Children.Add($rule)
+        }
+        if (-not @($r.Checks).Count) { Set-HwPlaceholder "Windows didn't answer any of the hardware reads this time. RESCAN tries again; the diagnostic log has the details." }
+        $window.FindName('Hw_Passed').Text = "$($r.Passed)"; $window.FindName('Hw_Scored').Text = "/$($r.Scored)"
+        $sum = $window.FindName('Hw_SumLine'); $sum.Inlines.Clear()
+        $bits = @()
+        $bits += , @("$($r.Tips) TIP$(if ($r.Tips -ne 1) { 'S' })", $(if ($r.Tips) { $script:BrushAmber } else { $script:BrushMuted }))
+        if ($r.Alerts) { $bits += , @("$($r.Alerts) ALERT$(if ($r.Alerts -ne 1) { 'S' })", $script:BrushAccent) }
+        if ($r.Notes) { $bits += , @("$($r.Notes) NOTE$(if ($r.Notes -ne 1) { 'S' })", $script:BrushMuted) }
+        for ($i = 0; $i -lt $bits.Count; $i++) {
+            if ($i) { $d = New-Object System.Windows.Documents.Run($script:HwDot); $d.Foreground = $script:BrushMuted; [void]$sum.Inlines.Add($d) }
+            $run = New-Object System.Windows.Documents.Run($bits[$i][0]); $run.Foreground = $bits[$i][1]; [void]$sum.Inlines.Add($run)
+        }
+        $bar = $window.FindName('Hw_SumBar'); $bar.Children.Clear()
+        $order = @(); foreach ($want in 'pass', 'tip', 'alert') { foreach ($c in @($r.Checks)) { if ($c.Status -eq $want) { $order += $want } } }
+        foreach ($o in $order) {
+            $rc = New-Object System.Windows.Shapes.Rectangle; $rc.Margin = New-Object System.Windows.Thickness(0, 0, 2, 0)
+            $rc.Fill = switch ($o) { 'pass' { $script:BrushGreen } 'tip' { $script:BrushAmber } default { $script:BrushAccent } }
+            if ($o -eq 'pass') { $rc.Opacity = 0.75 }
+            [void]$bar.Children.Add($rc)
+        }
+        Update-HwNavCount
+        Update-TabCounts
+    }
+    function Update-HwNavCount {
+        $r = $SyncHash.HwReport
+        $nb = $window.FindName('Nav_Hardware'); if (-not $nb) { return }
+        try { [void]$nb.ApplyTemplate() } catch {}
+        $t = $nb.Template.FindName("Count", $nb); if (-not $t) { return }
+        $t.Text = if ($r -and $r.Scored) { "$($r.Passed)/$($r.Scored)" } else { "" }
+        if ($r -and $r.Alerts) { $t.Foreground = $script:BrushAccent }
+    }
+    # The header tiles on this tab: CHECKS / TIPS / ALERTS instead of ACTIVE / QUEUED / REBOOT.
+    function Set-KpiLabels ([string]$A, [string]$B, [string]$C) {
+        foreach ($p in @(@('KpiLbl_Active', $A), @('KpiLbl_Queued', $B), @('KpiLbl_Reboot', $C))) { $l = $window.FindName($p[0]); if ($l -and $l.Text -ne $p[1]) { $l.Text = $p[1] } }
+    }
+    function Update-HwHeader {
+        $r = $SyncHash.HwReport
+        Set-KpiLabels 'CHECKS' 'TIPS' 'ALERTS'
+        $window.FindName("Kpi_Active").Text = if ($r -and $r.Scored) { "$($r.Passed)/$($r.Scored)" } else { "--" }
+        $tips = if ($r) { [int]$r.Tips } else { 0 }; $al = if ($r) { [int]$r.Alerts } else { 0 }
+        $kq = $window.FindName("Kpi_Queued"); $kq.Text = "$tips"; $kq.Foreground = if ($tips) { $script:BrushAmber } else { $script:BrushMuted }
+        $window.FindName("KpiBar_Queued").Fill = if ($tips) { $script:BrushAmber } else { $script:BrushIdle }
+        $kr = $window.FindName("Kpi_Reboot"); $kr.Text = "$al"; $kr.Foreground = if ($al) { $script:BrushAccent } else { $script:BrushMuted }
+        $window.FindName("KpiBar_Reboot").Fill = if ($al) { $script:BrushAccent } else { $script:BrushIdle }
+        $window.FindName("Btn_Discard").Visibility = "Collapsed"
+        Update-HwNavCount
+    }
+    function Set-HwClipboard ([string]$Text) { [System.Windows.Clipboard]::SetText($Text) }   # a seam: the UI test must not overwrite the real clipboard
+    function Set-HwClipboardImage ($Image) { [System.Windows.Clipboard]::SetImage($Image) }
+    # A picture of the page for Discord / forums: the shared header + this tab, drawn at 2x from the layout itself (not
+    # the screen), so it's the same at any window size and never includes the title bar, other windows or the console.
+    function New-HwPageImage ([double]$Scale = 2.0) {
+        $el = $window.FindName('Hdr').Parent
+        $el.UpdateLayout()
+        $w = $el.ActualWidth; $h = $el.ActualHeight
+        if ($w -le 0 -or $h -le 0) { return $null }
+        $dv = New-Object System.Windows.Media.DrawingVisual
+        $dc = $dv.RenderOpen()
+        $rect = New-Object System.Windows.Rect(0, 0, $w, $h)
+        $dc.DrawRectangle((New-FrozenBrush '#08090C'), $null, $rect)
+        $dc.DrawRectangle((New-Object System.Windows.Media.VisualBrush($el)), $null, $rect)
+        $dc.Close()
+        # (the DPI is computed first: in an argument list the comma binds tighter than '*', so "96 * $Scale, ..." breaks)
+        $dpi = 96 * $Scale; $pw = [int][Math]::Ceiling($w * $Scale); $ph = [int][Math]::Ceiling($h * $Scale)
+        $bmp = New-Object System.Windows.Media.Imaging.RenderTargetBitmap($pw, $ph, $dpi, $dpi, [System.Windows.Media.PixelFormats]::Pbgra32)
+        $bmp.Render($dv); $bmp.Freeze()
+        return $bmp
+    }
+    function Request-HwScan {
+        $script:HwScanning = $true
+        $sc = $window.FindName('Hw_Scanned'); if ($sc) { $sc.Text = 'SCANNING...' }
+        if (-not $SyncHash.HwReport) { Set-HwPlaceholder 'Scanning this PC - a few seconds. Read-only: nothing is changed.' }
+        Submit-RoninJob 'HW_SCAN'
+    }
+    # After an engine error (RECOVER_UI): a scan that died with its job must not say SCANNING... forever. One still
+    # queued (or running now) is left alone - it paints when it finishes.
+    function Reset-HwScanWait {
+        if (-not $script:HwScanning) { return }
+        $queued = $false; try { $queued = @($SyncHash.JobQueue.ToArray()) -contains 'HW_SCAN' } catch {}
+        if ($queued -or "$($SyncHash.CurrentJob)" -eq 'HW_SCAN') { return }
+        $script:HwScanning = $false
+        $sc = $window.FindName('Hw_Scanned'); if ($sc) { $sc.Text = 'SCAN STOPPED' }
+        if (-not $SyncHash.HwReport) { Set-HwPlaceholder "The scan stopped on an error. RESCAN tries again; the diagnostic log has the details." }
+    }
+    # First visit scans; later visits show the last scan (RESCAN refreshes it).
+    function Enter-HardwareTab {
+        if ($SyncHash.HwReport) { return }
+        if (-not $script:HwScanning) { Request-HwScan }
+    }
+    $window.FindName("Btn_HwRescan").Add_Click({ Invoke-UiSafe 'Btn_HwRescan Click' { Request-HwScan } })
+    $window.FindName("Btn_HwCopy").Add_Click({ Invoke-UiSafe 'Btn_HwCopy Click' {
+        $r = $SyncHash.HwReport
+        if (-not $r -or -not $r.SpecsText) { Log "Nothing to copy yet - the hardware scan hasn't finished."; return }
+        $ok = $false
+        for ($i = 0; $i -lt 3 -and -not $ok; $i++) { try { Set-HwClipboard "$($r.SpecsText)"; $ok = $true } catch { Start-Sleep -Milliseconds 60 } }
+        if ($ok) { Log "Copied this PC's hardware summary to the clipboard (no serial numbers, no PC name)." } else { Log "Couldn't copy: another app is holding the clipboard. Try again in a moment." }
+    } })
+    $window.FindName("Btn_HwImage").Add_Click({ Invoke-UiSafe 'Btn_HwImage Click' {
+        if (-not $SyncHash.HwReport) { Log "Nothing to copy yet - the hardware scan hasn't finished."; return }
+        $img = New-HwPageImage
+        if (-not $img) { Log "Couldn't draw the page right now. Try again."; return }
+        $ok = $false
+        for ($i = 0; $i -lt 3 -and -not $ok; $i++) { try { Set-HwClipboardImage $img; $ok = $true } catch { Start-Sleep -Milliseconds 60 } }
+        if ($ok) { Log "Copied a picture of this page ($($img.PixelWidth) x $($img.PixelHeight)) - paste it into Discord or a forum. No PC name, no serial numbers." } else { Log "Couldn't copy: another app is holding the clipboard. Try again in a moment." }
+    } })
+    $window.FindName("Btn_HwBatReport").Add_Click({ Invoke-UiSafe 'Btn_HwBatReport Click' { Submit-RoninJob "MAINT_BATTERY" } })
+    $window.FindName("Btn_HwOptimize").Add_Click({ Invoke-UiSafe 'Btn_HwOptimize Click' { Start-Process "dfrgui.exe"; Log "Opened Optimize Drives." } })
+    $window.FindName("Btn_HwDiskMgmt").Add_Click({ Invoke-UiSafe 'Btn_HwDiskMgmt Click' { Start-Process "diskmgmt.msc"; Log "Opened Disk Management." } })
+    $window.FindName("Btn_DriveShow").Add_Click({ Invoke-UiSafe 'Btn_DriveShow Click' { $window.FindName("MainTabs").SelectedIndex = 8; Update-TabUI ($window.FindName("Nav_Hardware")) } })
+    $window.FindName("Btn_DriveDismiss").Add_Click({ Invoke-UiSafe 'Btn_DriveDismiss Click' { $window.FindName("Banner_Drive").Visibility = "Collapsed"; Log "Drive warning hidden until Ronin's next start." } })
+
+    # 8.1 Install Apps banner: "INSTALLING VLC (1 OF 3) - 2 MIN" + what winget said last, and STOP. The engine fills
+    # InstallBannerMsg / InstallLine / InstallSince and mailboxes 'INSTALL_BANNER' (per app, per new winget line, per
+    # minute) and 'INSTALL_DONE' (always, at the end). STOP only raises a flag the engine checks every second.
+    function Show-InstallBanner {
+        $msg = "$($SyncHash.InstallBannerMsg)"; if (-not $msg) { $msg = 'INSTALLING' }
+        if ($SyncHash.InstallSince -is [datetime]) { $m = [int][Math]::Floor(((Get-Date) - $SyncHash.InstallSince).TotalMinutes); if ($m -ge 1) { $msg += " - $m MIN" } }
+        $window.FindName("InstallBannerText").Text = $msg
+        $line = "$($SyncHash.InstallLine)"
+        $ln = $window.FindName("InstallBannerLine"); $ln.Text = $line; $ln.Visibility = if ($line) { "Visible" } else { "Collapsed" }
+        $window.FindName("Banner_Install").Visibility = "Visible"
+    }
+    function Hide-InstallBanner {
+        $window.FindName("Banner_Install").Visibility = "Collapsed"
+        $b = $window.FindName("Btn_InstallStop"); $b.Content = "STOP"; $b.IsEnabled = $true
+    }
+    $window.FindName("Btn_InstallStop").Add_Click({ Invoke-UiSafe 'Btn_InstallStop Click' {
+        $SyncHash.InstallStop = $true
+        $b = $window.FindName("Btn_InstallStop"); $b.Content = "STOPPING..."; $b.IsEnabled = $false
+        Log "Stopping Install Apps: winget is stopped and the apps it hasn't started are skipped. An installer that already started is left to finish."
+    } })
+
     # 8.0: apply what the engine left in its mailbox - console lines, one-shot UI requests, sensor labels.
     # Runs on the UI thread from a UI-made timer, so no engine code ever runs here (see LogQueue above).
     function Invoke-EngineMailbox {
@@ -2425,9 +3121,13 @@ Try {
             while ($rq -and $rq.TryDequeue([ref]$r)) {
                 if ($r -eq 'RESET_BANNER') { $window.FindName("ResetBannerText").Text = "$($SyncHash.ResetBannerMsg)"; $window.FindName("Banner_Reset").Visibility = "Visible" }
                 elseif ($r -eq 'EXPLORER_BANNER') { $window.FindName("Banner_Explorer").Visibility = "Visible" }
-                elseif ($r -eq 'RECOVER_UI') { $t = $window.FindName("MainTabs"); if ($t) { $t.IsEnabled = $true; $t.Opacity = 1.0 }; if ($SyncHash.ProgBar) { $SyncHash.ProgBar.Visibility = "Collapsed" } }
+                elseif ($r -eq 'RECOVER_UI') { $t = $window.FindName("MainTabs"); if ($t) { $t.IsEnabled = $true; $t.Opacity = 1.0 }; if ($SyncHash.ProgBar) { $SyncHash.ProgBar.Visibility = "Collapsed" }; Hide-InstallBanner; Reset-HwScanWait }
                 elseif ($r -eq 'RANK') { try { Update-RankCard } catch {} }                         # 8.0: after every audit
                 elseif ($r -eq 'COUNTS') { try { Update-NavCounts; Update-TabCounts } catch {} }    # 8.0: after every audit
+                elseif ($r -eq 'HW') { try { Show-HwReport } catch { try { Write-Diag "Hardware paint failed: $($_.Exception.Message) (line $($_.InvocationInfo.ScriptLineNumber))" "ERROR" } catch {}; $script:HwScanning = $false } }   # 8.1
+                elseif ($r -eq 'INSTALL_BANNER') { Show-InstallBanner }   # 8.1 Install Apps progress + STOP
+                elseif ($r -eq 'INSTALL_DONE') { Hide-InstallBanner }
+                elseif ($r -eq 'DRIVE_BANNER') { $window.FindName("DriveBannerText").Text = "$($SyncHash.DriveBannerMsg)"; $window.FindName("Banner_Drive").Visibility = "Visible" }   # 8.1
             }
             if ($SyncHash.SensorRam -and $SyncHash.RamStatus) { $txt = "$($SyncHash.SensorRam)"; if ($SyncHash.RamStatus.Text -ne $txt) { $SyncHash.RamStatus.Text = $txt } }
             if ($null -ne $SyncHash.SensorRamPct -and $script:BarRam) { $w = [Math]::Round(40 * [Math]::Max(0, [Math]::Min(100, [double]$SyncHash.SensorRamPct)) / 100); if ($script:BarRam.Width -ne $w) { $script:BarRam.Width = $w } }
@@ -2515,14 +3215,14 @@ Try {
     # dark mode, etc.
     $window.FindName("Btn_UndoAll").Add_Click({
         if (-not $window.FindName("Global_ExpertMode").IsChecked) { return }
-        $batch = Resolve-WuConflicts (Get-ResetAllBatch (Get-AppliedMarks) $SyncHash.StatusCache)   # 8.0: Off reverts before Pause
-        if ($batch.Count -eq 0) {
-            [System.Windows.MessageBox]::Show($window, "Nothing to undo: Ronin has no changes recorded on this PC.", "Project Ronin - Reset") | Out-Null
-            return
-        }
-        $ans = [System.Windows.MessageBox]::Show($window,
-            "Undo $($batch.Count) change(s) Ronin made on this PC?`n`nSettings you chose yourself - WSL, Hyper-V, dark mode, file extensions, hibernation and similar - are left alone. Every undo is checked and listed in the summary.",
-            "Project Ronin - Reset", [System.Windows.MessageBoxButton]::YesNo, [System.Windows.MessageBoxImage]::Warning)
+        $marks = Get-AppliedMarks
+        $batch = Resolve-WuConflicts (Get-ResetAllBatch $marks)   # 8.0: Off reverts before Pause
+        $other = Get-UnrecordedOn $marks $SyncHash.StatusCache
+        $labels = @(foreach ($t in $batch) { $c = $window.FindName($t.Key); if ($c -and $c.Content -is [string]) { $c.Content } else { $t.Key } })
+        $msg = Get-ResetAllText $labels @($other).Count
+        if ($batch.Count -eq 0) { [System.Windows.MessageBox]::Show($window, $msg, "Project Ronin - Reset") | Out-Null; return }
+        Log "Reset All would undo: $($labels -join '; ')"
+        $ans = [System.Windows.MessageBox]::Show($window, $msg, "Project Ronin - Reset", [System.Windows.MessageBoxButton]::YesNo, [System.Windows.MessageBoxImage]::Warning)
         if ("$ans" -eq "Yes") { Submit-RoninJob $batch }
     })
 

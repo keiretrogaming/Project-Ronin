@@ -19,7 +19,7 @@ It also had to look the part. The whole UI is retro-cmd, cyberpunk styled. Nosta
 
 The name is the point. A ronin is a masterless samurai. You bought your hardware, so you're the one who should control it, not Microsoft. You paid for the silicon, you should get all of it.
 
-Everything runs through official **Group Policies** and **registry flags**, so your system stays stable, secure, and every change can be undone.
+Most tweaks are official **Group Policies** and **registry flags**; the rest use Windows' own power, service and feature settings. Your system stays stable and secure, and tweaks can be undone from inside the app.
 
 <img src="docs/screenshots/auto-optimize.png" width="100%" alt="Project Ronin 8.0, the Auto Optimize tab">
 
@@ -31,13 +31,21 @@ Everything runs through official **Group Policies** and **registry flags**, so y
 
 ---
 
+## ✨ New in 8.1: the Hardware tab
+
+* **See what's inside your PC, and whether it's set up right.** Every drive with its health and (NVMe) how much life is left, your CPU, memory slots, real GPU VRAM and driver, your display's refresh rate, and on laptops and handhelds, battery wear.
+* **Setup checks that catch the usual mistakes:** a monitor stuck at 60 Hz, one memory stick (or two in the same channel), XMP/EXPO off, a graphics card or SSD in a slow slot, a failing drive, a full C: drive, an old GPU driver, Secure Boot / TPM for anti-cheat. Hover any check to read why it matters and how to fix it. Ronin only gives a verdict when it can read the facts for sure.
+* **Read-only.** Nothing on the Hardware tab changes your PC: no driver, nothing installed, no internet. **Copy Specs** and **Copy Image** put a clean summary or a picture of the page on your clipboard for forums and Discord, without serial numbers or your PC's name. Hover a drive for everything it reports: life left, temperature, hours, errors.
+* **A failing drive gets a red banner** the moment Ronin opens, so you can back up in time.
+* **Install Apps, smarter.** Apps you already have are marked INSTALLED and left alone (8.0 could start updating them instead), you can see what winget is doing, and a **STOP** button ends a slow or stuck install.
+
 ## ✨ New in 8.0
 
 * **A new look.** Sharper red-on-black terminal style. Every tab gets a header with live **ACTIVE / QUEUED / REBOOT** counters, there's a rank card, search across every tab (**Ctrl+K**), and a status bar with the latest message, CPU and RAM. Every font ships with Windows 11, so nothing is bundled.
 * **Declutter tab.** Ads, nags and surprise restarts out: Start recommendations, search highlights, lock-screen tips, account nags, a quieter Edge, plus quality-of-life switches like battery percentage, always-visible scrollbars and Num Lock at startup.
 * **Windows Update control.** No surprise restarts, pause updates for 5 weeks, or (Expert Mode) turn them off with a reminder every 30 days. It uses Windows' own pause, so Settings' "Resume updates" button always works.
 * **Startup Apps, Install Apps and Windows Tools.** Task Manager's own startup switches in one list; 43 checked apps (browsers, game launchers, tools, game runtimes) installed silently through Microsoft's winget, only when you confirm; and one-click shortcuts to the classic Windows tools.
-* **See before you apply, undo anything.** Apply shows you what will change first. Maintenance → **Changes by Ronin** lists everything Ronin changed on your PC, each with an Undo button, and every undo puts back *your* original setting.
+* **See before you apply, undo anything.** Apply shows you what will change first. Maintenance → **Changes by Ronin** lists everything Ronin changed on your PC, each with an Undo button. Where Ronin recorded what your PC had, the undo puts exactly that back; otherwise it goes back to Windows' default.
 * **Ronin notices when Windows undoes your tweaks** after a big update, and offers to re-apply them.
 * **Steadier.** A watchdog that tells you when something stops responding, one-click bug reports, and a long list of fixes. Everything is in the [changelog](CHANGELOG.md).
 
@@ -61,7 +69,7 @@ Most of the scary stuff from older versions is now handled by the app itself, bu
 
 * **BitLocker decryption takes time.** Turning off Device Encryption (Handheld tab) decrypts your drive in the background, anywhere from 10 minutes to an hour depending on your SSD. Ronin shows a live **"DO NOT RESTART - DECRYPTING DRIVE [X%]"** banner and warns you if you try to close the app mid-decrypt. The rule still stands: **don't reboot until it hits 100%**, or you'll trip a BitLocker recovery screen (the infamous black/sideways screen on handhelds).
 
-* **Core Isolation & VMP are guarded now.** Toggling Memory Integrity (HVCI) or the Virtual Machine Platform while your drive is encrypted can lock you out on the next boot. Ronin automatically **skips these tweaks while BitLocker is active**, so you can't shoot yourself in the foot. Decrypt first, then toggle.
+* **Core Isolation & VMP are guarded in one direction.** Toggling Memory Integrity (HVCI) or the Virtual Machine Platform while your drive is encrypted can lock you out on the next boot. Ronin automatically **skips switching them off while BitLocker protection is on**. Switching them back on is not guarded yet, so in either direction: decrypt first, then toggle.
 
 * **The Hot-Bag interlock.** The Hot-Bag Fix (power button = Hibernate) needs Windows Hibernation enabled. If you've disabled Hibernation in the System tab, Ronin locks the Hot-Bag toggle and tells you why instead of letting it half-apply.
 
@@ -86,7 +94,7 @@ Right-click **`Launch_Ronin.bat`** → **Run as administrator**. If a blue "Wind
 
 A minimised **Project Ronin** console also appears on your taskbar. That's the launcher: leave it alone, it closes with Ronin.
 
-The launcher loosens the execution policy for that one window only. No permanent changes to your system, and everything Ronin does is reversible from inside the app.
+The launcher loosens the execution policy for that one window only. No permanent changes to your system, and Ronin's tweaks can be undone from inside the app. (Removed apps, reclaimed disk space and a decrypted drive don't come back with an undo.)
 
 ---
 
@@ -95,7 +103,7 @@ The launcher loosens the execution policy for that one window only. No permanent
 Trust is built on transparency and the ability to roll back:
 
 * **Automatic Restore Points:** With Auto-Backup on, Ronin triggers a system restore point before major modifications (and tells you plainly if Windows can't make one).
-* **Your Originals, Restored:** Before changing a setting, Ronin records what *your* PC had, and every undo puts exactly that back, then checks that it did. "Undo all changes" only touches what Ronin changed, never settings you chose yourself.
+* **Your Originals, Restored:** For many settings Ronin records what *your* PC had before changing it, and the undo puts exactly that back, then checks that it did. The rest go back to Windows' default. "Undo all changes" only touches what Ronin changed, never settings you chose yourself.
 * **Policy-Based Tweaks:** Group Policy and official registry flags. Windows treats these as intended settings, not corruption.
 * **Non-Destructive:** Nothing in `System32` gets deleted. Want Copilot or the Snap flyout back? Toggle it back on.
 * **Hardware Aware:** Ronin checks your hardware on launch. It won't push NVIDIA latency tweaks to an AMD handheld.
@@ -150,6 +158,12 @@ Trust is built on transparency and the ability to roll back:
 
 <img src="docs/screenshots/maintenance.png" width="100%" alt="Maintenance tab">
 
+| Module | Purpose | Key Tweaks |
+| --- | --- | --- |
+| **Hardware** *(new in 8.1)* | Know Your PC | Specs, drive health (SMART and SSD life left), battery wear, and setup checks for the classic mistakes: a monitor stuck at 60 Hz, single-channel memory, XMP/EXPO off, a GPU in the wrong slot, a failing drive. Read-only, with **Copy Specs** / **Copy Image** for forums and Discord. |
+
+<img src="docs/screenshots/hardware.png" width="100%" alt="Hardware tab">
+
 ### Built-in tools
 
 <p align="center">
@@ -157,7 +171,7 @@ Trust is built on transparency and the ability to roll back:
   <img src="docs/screenshots/install-apps.png" width="49%" alt="Install Apps">
 </p>
 
-**Debloat Center** removes the preinstalled junk (pre-selected; Xbox and Game Pass apps never are). **Install Apps** sets up a fresh PC in one go through Microsoft's winget, and only goes online when you confirm.
+**Debloat Center** removes preinstalled apps. The usual junk comes pre-selected (Xbox and Game Pass apps never are), and that includes a few apps you may use, such as Teams, Outlook, To Do, Spotify and Netflix, so read the list before you confirm. **Install Apps** sets up a fresh PC in one go through Microsoft's winget, and only goes online when you confirm.
 
 <img src="docs/screenshots/apply-confirm.png" width="100%" alt="An amber Apply button waiting for its confirm click">
 
@@ -176,13 +190,13 @@ Flip a switch and it turns amber until you apply. The first Apply click shows wh
 * **Settings** (gear icon, top right): which tab to open on, the apply preview, the Windows-update alert, and how Explorer restarts. Expert Mode, Touch Mode and Auto-Backup are remembered between launches.
 * **Expert Mode** (bottom left) unlocks the riskier tweaks. Leave it off unless you know what you're changing.
 
-> **Handheld?** ROG Ally, Legion Go, MSI Claw and Steam Deck are auto-detected. Ronin opens the Handheld tab with device-specific fixes.
+> **Handheld?** ROG Ally, Legion Go, MSI Claw and Steam Deck are auto-detected. Ronin opens the Handheld tab with device-specific fixes. Newer models (ROG Ally X / Xbox Ally, Legion Go S / Go 2, Steam Deck OLED) may not be detected yet.
 
 ---
 
 ## ⚠️ Known Limitations
 
-* **English Windows is the tested configuration.** Applying, reverting and almost every status check work in any display language. Two checks (Compact OS and Reserved Storage) still read English command output, so on another display language they may show "not applied" when they are. Ronin tells you this at startup.
+* **English Windows is the tested configuration.** Applying, reverting and almost every status check work in any display language. Two checks (Compact OS and Reserved Storage) still read English command output, so on another display language they may show "not applied" when they are. Ronin tells you this at startup. Your regional format (how dates and numbers are written, e.g. Turkish or German) doesn't matter: since 8.1 Ronin uses the same English rules internally whatever it's set to.
 * **Some tweaks need an Explorer restart or a reboot to show.** Ronin restarts Explorer once at the end of a batch when a shell tweak changed, and shows a banner when a reboot is needed.
 * **Vendor launcher tweaks (Armoury Crate, Legion Space, MSI Center M)** stop those apps auto-starting. On handhelds they can be what controls fan curves and TDP. If performance or fan behaviour changes, revert them; reverting restores each service's original startup type.
 
@@ -198,7 +212,7 @@ Honestly, the roadmap is whatever you want it to be. I built this to solve my ow
 
 **Will this break Windows Update?** No. Ronin never disables the update services. It kills the *annoyances* (forced auto-restarts, seeding updates to strangers via WUDO) and leaves the actual security patching alone. The Declutter tab can also pause updates the same way Settings does, or (Expert Mode) pause them for up to a year with a reminder every 30 days, and Settings' "Resume updates" button always turns them back on.
 
-**Does Ronin connect to the internet?** Only when you ask it to. Install Apps and Install Visual C++ download through Microsoft's winget, after you confirm. No telemetry, no update checks, nothing in the background.
+**Does Ronin connect to the internet?** Only when you ask it to. Install Apps (after you confirm the list) and Install Visual C++ (when you click it) download through Microsoft's winget. No telemetry, no update checks, nothing in the background.
 
 **My antivirus flagged it. Is it a virus?** No. Ronin edits deep Windows settings, which is exactly what heuristic scanners look for. There's no telemetry, no obfuscation, and every line of code is public in this repo for you to read. If your AV blocks it, that's a false positive you can report to Microsoft at <https://www.microsoft.com/wdsi/filesubmission>.
 
@@ -206,7 +220,7 @@ Honestly, the roadmap is whatever you want it to be. I built this to solve my ow
 
 **Is this safe for Handhelds (MSI Claw, ROG Ally, Legion Go)?** That's the whole reason it exists. I'm a massive handheld fan, and Ronin auto-detects handheld hardware and opens a dedicated tab with Modern Standby fixes and custom EPP power slicing.
 
-**Where are the logs?** Click the status bar at the bottom (or **LOG** on the right) for the full console, or Maintenance → **Logs & Backups** to open `C:\ProgramData\Ronin\`. Every action gets logged, and `Ronin_StateReport.txt` shows exactly which tweaks are on or off right now. Something went wrong? Maintenance → **Save Bug Report** zips all of it to your Desktop for an Issue.
+**Where are the logs?** Click the status bar at the bottom (or **LOG** on the right) for the full console, or Maintenance → **Logs & Backups** to open `C:\ProgramData\Ronin\`. Every action gets logged, and `Ronin_StateReport.txt` shows exactly which tweaks are on or off right now. Something went wrong? Maintenance → **Save Bug Report** zips all of it to your Desktop for an Issue, with your Windows username and PC name taken out.
 
 ---
 
